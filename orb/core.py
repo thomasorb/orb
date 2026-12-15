@@ -514,7 +514,7 @@ class Tools(object):
 
     Load instrument config file and give access to orb data files.
     """
-    instruments = ['sitelle', 'spiomm', 'spice']
+    instruments = ['sitelle', 'spiomm', 'thesee']
     filters = ['SN1', 'SN2', 'SN3', 'SN4', 'SN5', 'SN6', 'C1', 'C2', 'C3', 'C4', 'FULL', 'PS1_r', 'PS1_i', 'PS1_g', 'PS1_y', 'PS1_z', 'F656N', 'SPIOMM_CALIB', 'SN123', 'SN23']
                 
     def __init__(self, instrument=None, config=None,
@@ -2316,16 +2316,22 @@ class Data(object):
             mask=_mask,
             **kwargs)
         
-    def writeto(self, path):
+    def writeto(self, path, dtype=None, convert=True):
         """Write data to an hdf file
 
         :param path: hdf file path.
         """
-        if np.iscomplexobj(self.data):
-            _data = self.data.astype(complex)
+        if convert is True:
+            if dtype is None:
+                if np.iscomplexobj(self.data):
+                    _data = self.data.astype(complex)
+                else:
+                    _data = self.data.astype(float)
+            else:
+                _data = self.data.astype(dtype)
         else:
-            _data = self.data.astype(float)
-
+            _data = self.data
+            
         if os.path.exists(path):
             os.remove(path)
         with orb.utils.io.open_hdf5(path, 'w') as hdffile:

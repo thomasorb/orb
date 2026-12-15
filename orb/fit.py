@@ -1539,8 +1539,8 @@ class LinesModel(Model):
         ratio = self._get_ratio()
         if ratio is None:
             raise ValueError('ratio must be set to something else than None (e.g. 0.25)')
-        if not 0 < ratio < 1:
-            raise ValueError('ratio must be strictly between 0 and 1')
+        if not 0 <= ratio < 1:
+            raise ValueError(f'ratio ({ratio}) must be strictly between 0 and 1')
 
 
 
@@ -1720,11 +1720,14 @@ class LinesModel(Model):
                     self.p_array[self._get_ikey('sigma', iline)],
                     self.p_array[self._get_ikey('alpha', iline)])
 
-            elif fmodel == 'sinc2':
-                raise NotImplementedError()
-                ## line_mod =  np.sqrt(utils.spectrum.sinc1d(
-                ##     x, 0., p_array[iline, 0],
-                ##     p_array[iline, 1], p_array[iline, 2])**2.)
+            elif fmodel == 'sincabs':
+                if return_complex:
+                    raise NotImplementedError('sincgaussphased model not implemeted for complex vector')
+                line_mod = orb.utils.spectrum.sincabs1d(
+                    x, 0.,
+                    self.p_array[self._get_ikey('amp', iline)],
+                    self.p_array[self._get_ikey('pos', iline)],
+                    self.p_array[self._get_ikey('fwhm', iline)])
                 
             elif fmodel == 'gaussian':
                 line_mod = orb.utils.spectrum.gaussian1d(
@@ -2497,6 +2500,9 @@ class OutputParams(Params):
         elif all_inputparams.fmodel == 'sincphased':
             flux = orb.utils.spectrum.sinc1d_flux(
                 line_params[:,1], fwhm)
+        elif all_inputparams.fmodel == 'sincabs':
+            flux = orb.utils.spectrum.sinc1d_flux(
+                line_params[:,1], fwhm)
 
         else:
             flux = None
@@ -2520,7 +2526,7 @@ class OutputParams(Params):
         if nogvar:
             for ikey in self:
                 if isinstance(self[ikey], np.ndarray):
-                    if self[ikey].dtype == np.object:
+                    if self[ikey].dtype == object:
                         self[ikey] = gvar.mean(self[ikey])
         return self
         

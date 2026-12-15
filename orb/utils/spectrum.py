@@ -391,7 +391,7 @@ def corr2theta(corr):
     if np.all(corr >= 1):
         return np.rad2deg(np.arccos(1./corr))
     else:
-        raise ValueError("the correction coeff must be between >= 1")
+        raise ValueError("the correction coeff must be >= 1")
 
 
 def lorentzian1d(x, h, a, dx, fwhm):
@@ -448,6 +448,18 @@ def sinc1d(x, h, a, dx, fwhm):
         
     X = ((x - dx) / (fwhm / orb.constants.FWHM_SINC_COEFF))
     return h + a * orb.cgvar.sinc1d(X)
+
+def sincabs1d(x, h, a, dx, fwhm):
+    """Return a 1D sinc 
+    :param x: Array giving the positions where the function is evaluated
+    :param h: Height
+    :param a: Amplitude
+    :param dx: Position of the center
+    :param fwhm: FWHM
+    """
+    
+    return gvar.abs(sinc1d(x, h, a, dx, fwhm))
+
 
 def sinc1d_complex(x, h, a, dx, fwhm):
     """The "complex" version of the sinc (understood as the Fourier

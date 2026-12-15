@@ -110,6 +110,49 @@ def smooth(a, deg=2, kind='gaussian', keep_sides=True):
         return smoothed_a
 
 
+
+def correct_vector_basic(arr):
+    """
+    Replace NaNs in a 1D array by linear interpolation.
+    Edge NaNs are filled using the nearest valid value (constant extrapolation).
+
+    Parameters
+    ----------
+    arr : array-like
+        Input 1D array.
+
+    Returns
+    -------
+    out : np.ndarray
+        Array with NaNs replaced.
+    """
+    arr = np.asarray(arr, dtype=float)
+
+    if arr.ndim != 1:
+        raise ValueError("Input must be a 1D array")
+
+    n = arr.size
+    if n == 0:
+        return arr.copy()
+
+    x = np.arange(n)
+    mask = np.isnan(arr)
+
+    # If all values are NaN → return array unchanged (or raise if you prefer)
+    if np.all(mask):
+        return arr.copy()
+
+    # Indices and values of valid points
+    x_valid = x[~mask]
+    y_valid = arr[~mask]
+
+    # Linear interpolation + constant fill on edges
+    out = arr.copy()
+    out[mask] = np.interp(x[mask], x_valid, y_valid)
+
+    return out
+
+    
 def correct_vector(vector, bad_value=np.nan, deg=3,
                    polyfit=False, smoothing=True):
     """Correct a given vector for non valid values by interpolation or

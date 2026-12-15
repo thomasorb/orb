@@ -511,3 +511,94 @@ class SourceSpectrum(orb.core.Vector1d, orb.core.Tools):
         if not noiseless:
             interf.data = np.random.poisson(interf.data).astype(int).astype(float)
         return interf
+
+
+
+###### instrument simulation ######
+# good starting point for an ETC :) ##
+    
+def simulate_instrument(lines, lines_flux_erg, instrument, filter_name, total_time_on_telescope, step_nb, step=None, overhead_per_frame=6., gain=100, readout_noise=4., return_calibrated=False):
+
+    ff = orb.core.FilterFile(filter_name)
+    tools = orb.core.Tools(instrument=instrument)
+    
+    if instrument == 'thesee':
+        order = 0
+        overhead_per_frame = 0.
+        readout_noise = 0.
+        if step is None:
+            raise Exception('step must be provided for thesee')
+    else:
+        order = ff.params.order
+        step = ff.params.step
+        gain = 1.
+
+    corr = orb.utils.spectrum.theta2corr(tools.config['OFF_AXIS_ANGLE_CENTER'])
+    
+    photom = orb.photometry.Photometry(filter_name, 0, instrument=instrument)
+
+    overhead = overhead_per_frame * step_nb
+    print(f'overhead: {overhead:.1f} s')
+    
+    total_exposure_time = total_time_on_telescope - overhead
+
+    lines_cm1 = orb.core.Lines().get_line_cm1(lines)
+
+    # convert lines flux to erg/s/cm2/A
+    lines_fwhm_cm1 = orb.utils.spectrum.compute_line_fwhm(step_nb, step, order,
+                                                          corr=corr, wavenumber=True)
+    lines_fwhm_ang = orb.utils.spectrum.fwhm_cm12nm(lines_fwhm_cm1, lines_cm1) * 10
+
+    lines_flux_per_ang = lines_flux_erg / lines_fwhm_ang
+
+    cm1_axis = orb.utils.spectrum.create_cm1_axis(step_nb, step, order, corr=corr)
+    flambda = photom.compute_flambda(cm1_axis, modulated=True) #/ total_exposure_time
+    
+    lines_flux_counts = lines_flux_erg / np.interp(lines_cm1, flambda.axis.data.astype(float), flambda.data.astype(float)) * total_exposure_time
+
+    # spectrum simulation
+    simspec = Interferogram(step_nb, filter_name, calib_coeff=corr, step=step)
+    
+    for iline, iflux in zip(lines, lines_flux_counts):
+        simspec.add_line(iline, flux=iflux)
+    #simspec.add_background(level=0.1)
+    
+    interf_pure = simspec.get_interferogram()
+
+    spectrum_pure = interf_pure.get_spectrum()
+
+    # spectrum calibration
+    if return_calibrated:
+        spectrum_pure = spectrum_pure.multiply(flambda)
+    spectrum_pure.data /= total_exposure_time
+
+    fit_pure = spectrum_pure.fit(lines, nogvar=True)
+
+    # instrument simulation
+    interf_instrum = interf_pure.copy()
+    interf_instrum.data += interf_instrum.data.max()
+
+    if instrument == 'thesee':
+        interf_instrum.data = orb.utils.sim.emccd_gain(
+            interf_instrum.data.astype(float), gain).astype(int).astype(np.float128)
+    else:
+        interf_instrum.data = np.random.poisson(interf_instrum.data.astype(float)).astype(int).astype(np.float128)
+        interf_instrum.data += np.random.standard_normal(interf_instrum.data.shape) * readout_noise
+        interf_instrum.data += 100 # to avoid negative values for poisson noise (same as bias)
+        interf_instrum.data = interf_instrum.data.astype(int).astype(np.float128)
+    spectrum_instrum = interf_instrum.get_spectrum()
+
+    # spectrum calibration
+    if return_calibrated:
+        spectrum_instrum = spectrum_instrum.multiply(flambda)
+
+        # clean up off-band noise
+        off_band = photom.get_transmission('filter').project(spectrum_instrum.axis).data
+        off_band = (off_band < np.nanmax(off_band) * 0.75) + np.isnan(off_band)
+        spectrum_instrum.data[off_band] = 0.
+        
+    spectrum_instrum.data /= total_exposure_time * gain
+
+    fit_instrum = spectrum_instrum.fit(lines, nogvar=True)
+
+    return fit_pure, fit_instrum, spectrum_pure, spectrum_instrum, interf_pure, interf_instrum

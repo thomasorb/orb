@@ -30,6 +30,39 @@ import orb.utils.vector
 import orb.utils.spectrum
 import orb.constants
 
+def emccd_gain(real_counts, gain):
+    """
+    Simulate stochastic EMCCD multiplication gain.
+
+    Parameters
+    ----------
+    real_counts : array_like or int
+        Number of input electrons (>= 0).
+    gain : float
+        Mean EM gain (>= 1 typically).
+
+    Returns
+    -------
+    observed_counts : ndarray
+        Output electrons after stochastic multiplication.
+    """
+    real_counts = np.asarray(real_counts)
+
+    # Initialize output
+    observed = np.zeros_like(real_counts, dtype=float)
+
+    # Mask for non-zero counts
+    mask = real_counts > 0
+ 
+    # Gamma distribution: shape = n, scale = gain
+    # numpy uses: gamma(shape=k, scale=theta)
+    observed[mask] = np.random.gamma(shape=real_counts[mask],
+                                     scale=gain)
+
+    return observed
+
+
+
 def step_interf(sigma_min, sigma_max, step_nb, symm=False):
     """Simulate a step interferogram
 

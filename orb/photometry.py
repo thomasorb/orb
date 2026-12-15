@@ -79,7 +79,6 @@ class Photometry(object):
                 return orb.core.Cm1Vector1d(self.tools._get_mirror_transmission_file_path(),
                                             params=self.params).project(self.cm1_axis)
             elif tterm == 'optics':
-                print(self.filter_name)
                 return orb.core.Cm1Vector1d(self.tools._get_optics_file_path(self.filter_name),
                                             params=self.params).project(self.cm1_axis)
             elif tterm == 'telescope':
@@ -202,6 +201,12 @@ class Photometry(object):
         flux *= nm_bins * 10. # counts/s in each channel
 
         flux = orb.core.Cm1Vector1d(flux, axis=cm1_axis, params=params)
+
+        # clean vector from parts outside the filter bandwidth 
+        filter_trans = self.get_transmission('filter').project(orb.core.Axis(cm1_axis)).data
+        bad = (filter_trans < np.nanmax(filter_trans) *0.75) + np.isnan(filter_trans)
+        flux.data[bad] = np.nan
+        flux.data = orb.utils.vector.correct_vector_basic(flux.data)
         
         if not is_float:
             return flux
@@ -220,12 +225,14 @@ class Photometry(object):
             np.ones_like(cm1_axis.data, dtype=float),
             axis=cm1_axis, filter_name=self.filter_name)
         # flux must be in erg/cm2/s/A
-        
         f2c = self.flux2counts(flux, eps=eps, modulated=modulated)
+        # clean vector from very low values to avoid numerical issues when inverting it
+        #bad = f2c.data < np.nanmax(f2c.data)/100.
+        #f2c.data = np.where(bad, np.nan, f2c.data)
         f2c = f2c.math('power', -1)
-        xmin, xmax = f2c.get_filter_bandpass_pix()
-        f2c.data[:xmin] = f2c.data[xmin]
-        f2c.data[xmax:] = f2c.data[xmax]
+        # clean result after inversion
+        #f2c.data[bad] = np.nan#np.nanmax(f2c.data)
+        #f2c.data = orb.utils.vector.correct_vector_basic(f2c.data)
         return f2c
 
 

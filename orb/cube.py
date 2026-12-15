@@ -1646,7 +1646,7 @@ class Cube(HDFCube):
         
     def validate(self):
         """Check if this class is valid"""
-        if self.instrument not in ['sitelle', 'spiomm']:
+        if self.instrument not in ['sitelle', 'spiomm', 'thesee']:
             raise Exception("class not valid: set instrument to 'sitelle' or 'spiomm' at init")
         else: self.set_param('instrument', self.instrument)
         try: self.params_defined
