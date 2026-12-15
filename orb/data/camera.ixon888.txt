@@ -1,0 +1,18 @@
+## Camera file: Andor iXon (1024x1024 EMCCD, back-illuminated BV),
+## used for THÉSÉE first light (2026). Model reported by the camera:
+## | iXon | DU8201_BV | 6268 |
+## Values from the camera headers (exposure, gains, temperature...)
+## take precedence over this file; the job file overrides everything.
+CAMERA_NAME ixon888
+DETECTOR Andor iXon DU8201_BV
+PIXSIZE 13.            # um
+DETECTOR_SIZE_X 1024
+DETECTOR_SIZE_Y 1024
+BIT_DEPTH 14
+SATURATION 16383       # ADU, 14-bit ADC
+QE_FILE IXON888.QE.hdf5 # typical Andor BV curve (approximate, test sheet of #6268 to get)
+# READ_NOISE ...       # e-, to measure from the bias frames
+EM_SENSITIVITY 9.2     # e- per ADU before EM gain (preamp 5.1x, 3 MHz), measured 2026-12-14:
+                       # single-electron events in the bias/dark frames and the sky of the
+                       # science frames (EM 200: 22, EM 1000: 107-110 ADU/e-). May 2026 (EM 400):
+                       # 57 ADU/e- measured instead of 43: set GAIN in the job file when measured.

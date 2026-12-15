@@ -11,7 +11,8 @@ OBS_LON -71.153000 # Observatory longitude
 OBS_ALT 1100. # Observatory altitude
 ATM_EXTINCTION_FILE MEGANTIC.atm_ext.hdf5 # Atmospheric extinction file name
 MIR_TRANSMISSION_FILE CFHT.mir_trans.hdf5 # Mirror transmision file name
-MIR_SURFACE 15883 # (np.pi * (160/2)**2)*0.79 # Mirror surface in cm^2 (1.6m, -21%)
+MIR_SURFACE 15217 # Collecting surface in cm^2 (OMM manual 1997: clear aperture 157.5 cm,
+                  # 73.7 cm central baffle: pi/4 (157.5^2 - 73.7^2), see config.thesee.orb)
 
 ## Instrumental parameters
 FIELD_OF_VIEW_1 12.4 # Size of the field of view of the camera 1 in
@@ -27,8 +28,9 @@ CAM2_DETECTOR_SIZE_X 2047 # Camera 2 detector size along X
 CAM2_DETECTOR_SIZE_Y 2047 # Camera 2 detector size along Y
 CAM1_GAIN 1. # Camera 1 gain (ADU/e-)
 CAM2_GAIN 1. # Camera 2 gain (ADU/e-)
-CAM1_QE_FILE SITELLE.cam1.QE.hdf5 # Camera 1 Quantum efficiency file path
-CAM2_QE_FILE SITELLE.cam2.QE.hdf5 # Camera 2 Quantum efficiency file path
+CAM1_QE_FILE SPIOMM.cam1.QE.hdf5 # Camera 1 Quantum efficiency file path (Roper 1340/1300)
+CAM2_QE_FILE SITELLE.cam2.QE.hdf5 # Camera 2 Quantum efficiency file path (SITELLE curve:
+                                    # no SpIOMM camera 2 curve available)
 OFF_AXIS_ANGLE_MIN 5.09 # Min off-axis angle
 OFF_AXIS_ANGLE_MAX 10.91 # Max off-axis angle
 OFF_AXIS_ANGLE_CENTER 8.00 # off-axis ange at the center of the FOV
@@ -90,4 +92,6 @@ WCS_ROTATION -93.0 # Initial rotation angle of the image [in degree]
 ## Performance model
 OPD_JITTER 16 # opd standard deviation in nm (equivalent)
 WF_ERROR 0.0333333333 # equivalent wavefront error ratio
-4RT_FILE SITELLE.4RT.hdf5 # 4RT curve
+4RT_FILE SPIOMM.4RT.hdf5 # 4RT curve (SpIOMM beamsplitter, Rochon 2006)
+OPTICS_FILE SPIOMM.optics.hdf5 # Optics transmission (measured), sum of the output ports
+OPTICS_PORTS 2 # Output ports summed in OPTICS_FILE

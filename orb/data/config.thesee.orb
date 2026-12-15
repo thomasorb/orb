@@ -1,0 +1,119 @@
+## THESEE configuration file (ORB, Oort, ETC)
+# File : config.thesee.orb
+#
+# Single source of the THESEE instrument data: read by ORB (orb.core.Tools,
+# orb.photometry), by Oort (header metadata, throughput) and by the ETC.
+# ORB reads only the first word after a key: keep ORB values in one word.
+
+## Observatory
+OBSERVATORY_NAME OMM # Observatory name
+TELESCOPE_NAME OMM # Telescope name
+INSTRUMENT_NAME THESEE # Instrument name
+OBS_LAT 45.455000 # Observatory latitude (deg)
+OBS_LON -71.153000 # Observatory longitude (deg, East positive)
+OBS_ALT 1100. # Observatory altitude (m)
+ATM_EXTINCTION_FILE MEGANTIC.atm_ext.hdf5 # Atmospheric extinction file name
+                  # (reference model 0.22 / 0.15 mag/airmass blue / red of 580 nm, not measured)
+MIR_TRANSMISSION_FILE CFHT.mir_trans.hdf5 # Reflectivity of ONE mirror: the telescope
+                  # transmission is its square (primary + secondary, as orb.photometry does).
+                  # Equal (+-0.5 %) to bare evaporated Al with the Rakic (1995, Appl. Opt. 34,
+                  # 4755) constants. OMM: Al 99.99 %, thermal evaporation, last aluminizing
+                  # 2025-09, mirrors in very good state (OMM technician, 2026-12).
+MIR_SURFACE 15217 # Collecting surface in cm^2. OMM manual (1997): primary clear aperture
+                  # 157.5 cm, central obscuration by the 73.7 cm baffle (21 % of the 160 cm):
+                  # pi/4 (157.5^2 - 73.7^2). Spider not subtracted.
+
+## Header metadata (Oort, multi-word values)
+OBSERVATORY Observatoire du Mont-Megantic
+TELESCOPE OMM 1.6 m
+EQUINOX 2000.
+
+## Instrumental parameters
+CAMERA ixon888 # Camera file: camera.<CAMERA>.txt (prototype: Andor iXon; THESEE: hnu1024)
+PIXSCALE 0.358 # arcsec per unbinned 13 um pixel (SpIOMM image scale, confirmed on Arp 84/293)
+FIELD_OF_VIEW_1 6.11 # Field of view of the camera 1 in arc-minutes along the largest
+                     # axis (1024 x PIXSCALE)
+FIELD_OF_VIEW_2 6.11 # Field of view of the camera 2 in arc-minutes
+PIX_SIZE_CAM1 13 # Size of one pixel of the camera 1 in um
+PIX_SIZE_CAM2 13 # Size of one pixel of the camera 2 in um
+BALANCED_CAM 2 # Number of the camera on the balanced port
+CAM1_DETECTOR_SIZE_X 1024 # Camera 1 detector size along X
+CAM1_DETECTOR_SIZE_Y 1024 # Camera 1 detector size along Y
+CAM2_DETECTOR_SIZE_X 1024 # Camera 2 detector size along X
+CAM2_DETECTOR_SIZE_Y 1024 # Camera 2 detector size along Y
+CAM1_GAIN 1. # Camera 1 gain (ADU/e-)
+CAM2_GAIN 1. # Camera 2 gain (ADU/e-)
+CAM1_QE_FILE IXON888.QE.hdf5 # Camera 1 Quantum efficiency file path (QE_FILE of the camera file)
+CAM2_QE_FILE IXON888.QE.hdf5 # Camera 2 Quantum efficiency file path
+OFF_AXIS_ANGLE_MIN 5.09 # Min off-axis angle (SpIOMM values)
+OFF_AXIS_ANGLE_MAX 10.91 # Max off-axis angle
+OFF_AXIS_ANGLE_CENTER 8.00 # off-axis ange at the center of the FOV
+
+## Throughput (orb.photometry, Oort, ETC)
+OPTICS_FILE SPIOMM.optics.hdf5 # Optics transmission (SpIOMM, measured), sum of the output ports
+OPTICS_PORTS 2 # Output ports summed in OPTICS_FILE (one camera gets 1 / OPTICS_PORTS)
+GHOST_FLUX 0.12 # Flux of the 2 ghosts of the interferometer (out of the photometric apertures),
+                # fraction of the star flux: 6.9 % + 4.9 % (Arp 84, 2026-05-20), 10-11.5 % (M13,
+                # 2026-06-14)
+
+## Disalignment guess
+INIT_ANGLE 176. # Rough angle between images of the camera 1 and
+		# images of the camera 2 [in degree] (set it to
+		# 85. when cameras are orthogonal)
+INIT_DX -170. # Rough x axis disalignment [in pixel] (unbinned)
+INIT_DY -375. # Rough y axis disalignment [in pixel] (unbinned)
+
+## Calibration parameters
+CALIB_NM_LASER 632.816 # Wavelength of the calibration laser [in nm]
+CALIB_ORDER 30 # Folding order of the calibration cube
+CALIB_STEP_SIZE 9765 # Step size of the calibration cube [in nm]
+
+## Phase parameters
+PHASE_FIT_DEG 1 # Degree of the polynomial used to fit the phase
+PHASE_BINNING 6
+
+## Processing parameters
+NCPUS 0 # Max number of CPU to use (0 : max available)
+BIG_DATA 0 # Some processes can be optimized for big data set (> 1000
+           # x 1000 x 500) but they will run slower for small data
+           # set.
+DIV_NB 2 # Number of "Quadrants" division along one axis of a cube
+	 # (the total number of quadrants is thus DIV_NB^2)
+OPTIM_DARK_CAM1 0 # Optimization routine for the dark of CAM 1
+OPTIM_DARK_CAM2 0 # Optimization routine for the dark of CAM 2
+EXT_ILLUMINATION 0 # Compute external illumination
+
+## Astrometry parameters
+BOX_SIZE_COEFF 5
+DETECT_STAR_NB 15 # Number of star to use for alignment and photometry
+INIT_FWHM 2.5 # Rough estimate of the usual stars FWHM [in arcsecond]
+PSF_PROFILE gaussian # PSF used to fit stars (can be gaussian of moffat)
+MOFFAT_BETA 2.1 # default beta parameter for the Moffat PSF
+DETECT_STACK 5 # Number of frames to combine for star detection
+ALIGNER_RANGE_COEFF 0.05 # Range coefficient for the aligner search
+
+## Detectors parameters
+SATURATION_THRESHOLD 65000
+
+# Calibrated activation energy of the dark frames.  Used to correct
+# for varying dark level of the camera 2 of SpIOMM. Used only if
+# OPTIM_DARK_CAM2 is not 0.
+DARK_ACTIVATION_ENERGY 0.761
+
+# Bias calibration parameters a, b of the function :
+# bias_level = aT + b [T in degrees C].
+# Used to correct for varying dark level of the camera 2 of
+# SpIOMM. Used only if OPTIM_DARK_CAM2 is not 0.
+BIAS_CALIB_PARAM_A 7.22859919
+BIAS_CALIB_PARAM_B 1417.34030164
+
+## WCS parameters
+WCS_ROTATION 135. # Initial rotation angle of the image [in degree]. Prototype (Andor
+                  # iXon), measured on Arp 84 and Arp 293 (May and June 2026): standard sky
+                  # parity, rotation ~135 deg (x = FITS axis 1).
+WCS_FLIP_X 0 # 1: image mirrored along x (odd number of reflections)
+
+## Performance model
+OPD_JITTER 16 # opd standard deviation in nm (equivalent) (SITELLE value)
+WF_ERROR 0.0333333333 # equivalent wavefront error ratio (SITELLE value)
+4RT_FILE SPIOMM.4RT.hdf5 # 4RT curve (SpIOMM beamsplitter, Rochon 2006)

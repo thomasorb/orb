@@ -515,7 +515,7 @@ class Tools(object):
     Load instrument config file and give access to orb data files.
     """
     instruments = ['sitelle', 'spiomm', 'thesee']
-    filters = ['SN1', 'SN2', 'SN3', 'SN4', 'SN5', 'SN6', 'C1', 'C2', 'C3', 'C4', 'FULL', 'PS1_r', 'PS1_i', 'PS1_g', 'PS1_y', 'PS1_z', 'F656N', 'SPIOMM_CALIB', 'SN123', 'SN23']
+    filters = ['SN1', 'SN2', 'SN3', 'SN4', 'SN5', 'SN6', 'C1', 'C2', 'C3', 'C4', 'FULL', 'PS1_r', 'PS1_i', 'PS1_g', 'PS1_y', 'PS1_z', 'F656N', 'SPIOMM_CALIB', 'SN123', 'SN23', 'TRIBAND']
                 
     def __init__(self, instrument=None, config=None,
                  data_prefix="./temp/data."):
@@ -797,6 +797,14 @@ class Tools(object):
 
         :param filter_name: Name of the filter.
         """
+        # instrument-wide optics (e.g. SpIOMM, THESEE): OPTICS_FILE of the
+        # instrument configuration, whatever the filter
+        if self.instrument is not None:
+            optics_file = self._get_config_parameter(
+                'OPTICS_FILE', optional=True, quiet=True)
+            if optics_file is not None:
+                return self._get_orb_data_file_path(optics_file)
+
         filter_name = self._parse_filter_name(filter_name)
         optics_file_path =  self._get_orb_data_file_path(
             "optics_" + filter_name + ".hdf5")
@@ -951,7 +959,7 @@ class Tools(object):
 
     
   
-    def _get_config_parameter(self, param_key, optional=False):
+    def _get_config_parameter(self, param_key, optional=False, quiet=False):
         """Return a parameter written in a config file located in
           orb/data/
 
@@ -960,6 +968,9 @@ class Tools(object):
         :param optional: (Optional) If True, a parameter key which is
           not found only raise a warning and the method returns
           None. Else, an error is raised (Default False).
+
+        :param quiet: (Optional) If True, a missing optional key does
+          not raise a warning (Default False).
 
         .. Note:: A parameter key is a string in upper case
           (e.g. PIX_SIZE_CAM1) which starts a line and which must be
@@ -985,8 +996,9 @@ class Tools(object):
             raise Exception("Parameter key %s not found in file %s"%(
                 param_key, self.config_file_name))
         else:
-            logging.warning("Parameter key %s not found in file %s"%(
-                param_key, self.config_file_name))
+            if not quiet:
+                logging.warning("Parameter key %s not found in file %s"%(
+                    param_key, self.config_file_name))
             return None
 
     def _get_ncpus(self):
@@ -3438,7 +3450,10 @@ class WCSData(Tools, Data):
         else:
             basic_scale = (self.config.FIELD_OF_VIEW_2
                            / max(self.config.CAM2_DETECTOR_SIZE_X,
-                                 self.config.CAM1_DETECTOR_SIZE_Y) * 60.)
+                                 self.config.CAM2_DETECTOR_SIZE_Y) * 60.)
+        # the field of view is given for the unbinned detector
+        if self.has_param('binning'):
+            basic_scale *= float(self.params.binning)
 
         if not self.has_param('delta_x') or not self.has_param('delta_y'):
             logging.debug('scale computed from config parameters')

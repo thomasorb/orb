@@ -1,0 +1,20 @@
+## Camera file: Nüvü HNü 1024 (EMCCD, photon counting), selected camera
+## for THÉSÉE. Read by Oort (header metadata) and by the ETC (noise model).
+## Source: Nüvü specification sheets v3.4.6 and v3.4.7 (same values; v3.4.8
+## lists only the Gamma model). Typical values at -85 C.
+CAMERA_NAME hnu1024
+DETECTOR Nuvu HNu 1024
+PIXSIZE 13.            # um
+DETECTOR_SIZE_X 1024
+DETECTOR_SIZE_Y 1024
+BIT_DEPTH 16
+READ_NOISE 3.          # e- rms, conventional output at 100 kHz
+EM_GAIN_MAX 5000
+EM_READ_NOISE 0.1      # e- rms referred to the input, EM output at 20 MHz and EM gain 5000 (< 0.1)
+PC_EFFICIENCY 0.91     # single photon detection probability at 10 MHz, EM gain 5000 (> 91 %)
+# Cooling models (one value per model, in the order of MODELS)
+MODELS alpha,gamma,omega
+DARK 0.00007,0.002,0.002   # e-/pixel/s
+CIC 0.0015,0.0015,0.003    # e-/pixel/frame (typical clock-induced charges)
+FPS_MAX 16.7,16.7,25.      # full frame, 10-20 MHz
+# QE_FILE ...          # datasheet fig. 2 (> 90 % at 600 nm) not digitized yet
