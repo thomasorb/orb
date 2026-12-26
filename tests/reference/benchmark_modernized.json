@@ -1,0 +1,146 @@
+{
+ "environment": {
+  "Cython": "3.3.2",
+  "astropy": "8.0.3",
+  "cpu_count": 4,
+  "gvar": "13.1.11",
+  "h5py": "3.16.0",
+  "lsqfit": "13.3.1",
+  "machine": "x86_64",
+  "numba": "0.68.1",
+  "numpy": "2.5.5",
+  "pandas": "3.1.2",
+  "python": "3.13.18",
+  "scipy": "1.18.1"
+ },
+ "results": {
+  "cutils.gaussian1d": {
+   "best": 0.021056718000181718,
+   "items": 2000,
+   "median": 0.021424631000172667,
+   "per_item": 1.052835900009086e-05,
+   "repeat": 5,
+   "unit": "call"
+  },
+  "cutils.sinc1d": {
+   "best": 0.026964383999711572,
+   "items": 2000,
+   "median": 0.02716705600005298,
+   "per_item": 1.3482191999855787e-05,
+   "repeat": 5,
+   "unit": "call"
+  },
+  "fit_gaussian_840_steps": {
+   "best": 0.05515749300002426,
+   "items": 1,
+   "median": 0.06906258300023183,
+   "per_item": 0.05515749300002426,
+   "repeat": 7,
+   "unit": "fit"
+  },
+  "fit_sinc_400_steps": {
+   "best": 0.03942254000003231,
+   "items": 1,
+   "median": 0.05528115200013417,
+   "per_item": 0.03942254000003231,
+   "repeat": 7,
+   "unit": "fit"
+  },
+  "fit_sinc_840_steps": {
+   "best": 0.05277635899983579,
+   "items": 1,
+   "median": 0.058366179000131524,
+   "per_item": 0.05277635899983579,
+   "repeat": 7,
+   "unit": "fit"
+  },
+  "fit_sinc_no_gvar_840_steps": {
+   "best": 0.06476928700021745,
+   "items": 1,
+   "median": 0.07075815200005309,
+   "per_item": 0.06476928700021745,
+   "repeat": 7,
+   "unit": "fit"
+  },
+  "fit_sincgauss_400_steps": {
+   "best": 0.08512821499971324,
+   "items": 1,
+   "median": 0.10720644100001664,
+   "per_item": 0.08512821499971324,
+   "repeat": 7,
+   "unit": "fit"
+  },
+  "fit_sincgauss_840_steps": {
+   "best": 0.15220550800040655,
+   "items": 1,
+   "median": 0.1620022379997863,
+   "per_item": 0.15220550800040655,
+   "repeat": 7,
+   "unit": "fit"
+  },
+  "fit_stars_in_frame": {
+   "best": 0.06294921000016984,
+   "items": 60,
+   "median": 0.06432579300008001,
+   "per_item": 0.0010491535000028307,
+   "repeat": 3,
+   "unit": "star"
+  },
+  "fit_stars_in_frame_multi_fit": {
+   "best": 0.5602937849998852,
+   "items": 60,
+   "median": 0.5988962369997353,
+   "per_item": 0.009338229749998088,
+   "repeat": 3,
+   "unit": "star"
+  },
+  "interferogram.get_phase": {
+   "best": 0.3939846020002733,
+   "items": 50,
+   "median": 0.4140072959999088,
+   "per_item": 0.007879692040005467,
+   "repeat": 5,
+   "unit": "call"
+  },
+  "interferogram.transform": {
+   "best": 0.017382630000156496,
+   "items": 50,
+   "median": 0.018353027000102884,
+   "per_item": 0.0003476526000031299,
+   "repeat": 5,
+   "unit": "call"
+  },
+  "spectrum.interpolate_quality_10": {
+   "best": 0.05231055500007642,
+   "items": 50,
+   "median": 0.055018817000018316,
+   "per_item": 0.0010462111000015283,
+   "repeat": 5,
+   "unit": "call"
+  },
+  "spectrum.interpolate_quality_30": {
+   "best": 0.08793908200004807,
+   "items": 50,
+   "median": 0.09142867300033686,
+   "per_item": 0.0017587816400009616,
+   "repeat": 5,
+   "unit": "call"
+  },
+  "utils.spectrum.sincgauss1d": {
+   "best": 0.7223424409999097,
+   "items": 2000,
+   "median": 0.7416984770002273,
+   "per_item": 0.00036117122049995486,
+   "repeat": 5,
+   "unit": "call"
+  },
+  "utils.spectrum.sincgauss1d_complex": {
+   "best": 0.3511044850001781,
+   "items": 2000,
+   "median": 0.3948091080001177,
+   "per_item": 0.00017555224250008906,
+   "repeat": 5,
+   "unit": "call"
+  }
+ }
+}

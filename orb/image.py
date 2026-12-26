@@ -260,7 +260,7 @@ class Image(Frame2D):
             if cr_map.shape != self.shape:
                 raise TypeError('cr_map must have shape {}'.format(self.shape))
     
-            if cr_map.dtype != np.bool: raise TypeError('cr_map must have type bool')
+            if cr_map.dtype != bool: raise TypeError('cr_map must have type bool')
 
             frame = orb.utils.image.correct_cosmic_rays(frame, cr_map)
             

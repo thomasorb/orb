@@ -941,7 +941,7 @@ def save_dflist(dflist, path):
         
     for idf in range(len(dflist)):
         if dflist[idf] is not None:
-            dflist[idf].to_hdf(path, 'df{:06d}'.format(idf),
+            dflist[idf].to_hdf(path, key='df{:06d}'.format(idf),
                                format='table', mode='a')
         
 def load_dflist(path):

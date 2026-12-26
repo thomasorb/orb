@@ -369,6 +369,7 @@ class RealInterferogram(Interferogram):
             source_counts = getattr(np, opname)(self.params.source_counts, _arg)
             
         out.params.reset('source_counts', source_counts)
+        return out
             
     def subtract_sky(self, sky):
         """Subtract sky interferogram (or any background interferogram). 
@@ -1941,7 +1942,7 @@ class HighOrderPhaseCube(orb.core.Data):
         self.y_map += np.diff(self.y_map)[0] / 2.
         self.maps = list()
         for i in range(self.dimz):
-            self.maps.append(scipy.interpolate.interp2d(
+            self.maps.append(orb.utils.vector.Interp2d(
                 self.x_map, self.y_map, self.data[:,:,i]))
             
         
