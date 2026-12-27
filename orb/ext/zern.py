@@ -27,8 +27,8 @@ def mk_rad_mask(r0, r1=None, norm=True, center=None, dtype=np.float64,
 	from [-1, 1] for both axes.
 	If only r0 is given, the matrix will be (r0, r0). If r1 is also given, 
 	the matrix will be (r0, r1)
-	To make a circular binary mask of (r0, r0), use
-		mk_rad_mask(r0) < 1
+	To make a circular binary mask of (r0, r0), use ``mk_rad_mask(r0) < 1``
+
 	@param [in] r0 The width (and height if r1==None) of the mask.
 	@param [in] r1 The height of the mask.
 	@param [in] norm Normalize the distance such that 2/(r0, r1) equals a distance of 1.
@@ -121,6 +121,10 @@ def noll_to_zern(j):
 	return (n, m)
 
 def zernikel(j, rho, phi, norm=True):
+	"""
+	Make the Zernike polynomial with Noll-index j on the polar grid (rho, phi).
+	See :py:func:`zernike` for the other parameters.
+	"""
 	n, m = noll_to_zern(j)
 	return zernike(m, n, rho, phi, norm)
 

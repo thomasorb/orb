@@ -108,6 +108,12 @@ class ColorStreamHandler(logging.StreamHandler):
 
     @classmethod
     def _get_color(cls, level):
+        """Return the color associated with a logging level.
+
+        :param level: Logging level (see the `logging` module).
+
+        :return: ANSI escape sequence (see :py:class:`~orb.core.TextColor`).
+        """
         if level >= logging.CRITICAL:  return cls.CRITICAL
         elif level >= logging.ERROR:   return cls.ERROR
         elif level >= logging.WARNING: return cls.WARNING
@@ -116,9 +122,18 @@ class ColorStreamHandler(logging.StreamHandler):
         else:                          return cls.DEFAULT
 
     def __init__(self, stream=None):
+        """Init the handler.
+
+        :param stream: (Optional) Output stream. If None, sys.stderr is
+          used (default None).
+        """
         super().__init__(stream)
 
     def format(self, record):
+        """Return the formatted record, colored according to its level.
+
+        :param record: logging.LogRecord instance.
+        """
         text = logging.StreamHandler.format(self, record)
         color = self._get_color(record.levelno)
         return color + text + self.DEFAULT
@@ -127,19 +142,38 @@ class ColorStreamHandler(logging.StreamHandler):
 #### CLASS LoggingFilter ########################
 #################################################
 class NoLoggingFilter(logging.Filter):
+    """Logging filter which keeps all the records."""
     def filter(self, record):
+        """Return True: all the records are kept.
+
+        :param record: logging.LogRecord instance.
+        """
         return True
 
 class ExtInfoLoggingFilter(logging.Filter):
+    """Logging filter which rejects the INFO records emitted by the
+    modules listed in `bad_names`.
+    """
     bad_names = ['pp']
     def filter(self, record):
+        """Return False if the record must be rejected, True if not.
+
+        :param record: logging.LogRecord instance.
+        """
         if record.levelname in ['INFO']:
             if record.module in self.bad_names: return False
         return True
 
 class ExtDebugLoggingFilter(logging.Filter):
+    """Logging filter which rejects the INFO and DEBUG records emitted
+    by the modules listed in `bad_names`.
+    """
     bad_names = ['pp']
     def filter(self, record):
+        """Return False if the record must be rejected, True if not.
+
+        :param record: logging.LogRecord instance.
+        """
         if record.levelname in ['INFO', 'DEBUG']:
             if record.module in self.bad_names: return False
         return True
@@ -168,9 +202,17 @@ class LogRecordStreamHandler(socketserver.StreamRequestHandler):
         self.handleLogRecord(record)
 
     def unPickle(self, data):
+        """Return the content of a pickled log record.
+
+        :param data: Pickled data received on the socket.
+        """
         return pickle.loads(data)
 
     def handleLogRecord(self, record):
+        """Send a received record to the root logger.
+
+        :param record: logging.LogRecord instance.
+        """
         # if a name is specified, we use the named logger rather than the one
         # implied by the record.
         logger = logging.getLogger()
@@ -187,15 +229,31 @@ class LogRecordSocketReceiver(socketserver.ThreadingTCPServer):
     def __init__(self, host='localhost',
                  port=logging.handlers.DEFAULT_TCP_LOGGING_PORT,
                  handler=LogRecordStreamHandler):
+        """Init the receiver.
+
+        :param host: (Optional) Host name (default 'localhost').
+
+        :param port: (Optional) TCP port (default
+          logging.handlers.DEFAULT_TCP_LOGGING_PORT).
+
+        :param handler: (Optional) Request handler class (default
+          :py:class:`~orb.core.LogRecordStreamHandler`).
+        """
         super().__init__((host, port), handler)
         self.abort = False
         self.timeout = True
 
     def server_bind(self):
+        """Bind the socket. The address can be reused immediately after the
+        server has been closed.
+        """
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.socket.bind(self.server_address)
 
     def serve_until_stopped(self):
+        """Handle the logging requests until the attribute `abort` is set to
+        True. The loop also ends silently at the first exception.
+        """
         abort = False
         try:
             while not abort:
@@ -214,6 +272,20 @@ class LogRecordSocketReceiver(socketserver.ThreadingTCPServer):
 #### CLASS Logger ###############################
 #################################################
 class Logger(object):
+    """Manage the logging of the whole software suite.
+
+    The root logger is configured to print colored messages in the
+    terminal and, if requested, to write them in a file (see
+    :py:meth:`~orb.core.Logger.start_file_logging`). The uncaught
+    exceptions and the warnings are also logged.
+
+    When the debug mode is set, the level is set to DEBUG, the messages
+    are more detailed and a TCP server is started to collect the messages
+    sent by the other processes.
+
+    .. note:: The handlers and the filters already attached to the root
+      logger are removed when the logging starts.
+    """
     
     logfilters = {
         'default': ExtDebugLoggingFilter(),
@@ -225,9 +297,10 @@ class Logger(object):
     def __init__(self, debug=False, logfilter='default'):
         """Init
 
+        :param debug: (Optional) If True, the debug mode is set (default
+          False).
         :param logfilter: If set to None, no logfilter will be applied
           (default 'default')
-
         """
         self.logfilter = self.get_logfilter(logfilter)
         self.debug = bool(debug)
@@ -298,9 +371,16 @@ class Logger(object):
         sys.excepthook = excepthook_with_log
 
     def getLogger(self):
+        """Return the root logger."""
         return logging.getLogger()
 
     def get_logfilter(self, logfilter):
+        """Return a logging filter from its name.
+
+        :param logfilter: Name of the filter. Must be a key of
+          `self.logfilters`. If None, the filter set at init is returned
+          (or the filter 'none' if no filter has been set yet).
+        """
         if logfilter is None:
             if hasattr(self, 'logfilter'):
                 return self.logfilter
@@ -324,7 +404,10 @@ class Logger(object):
         """Start file logging
 
         :param logfile_path: Path to the logfile. If none is provided
-          a default logfile path is used."""
+          a default logfile path is used.
+        :param logfilter: (Optional) Name of the logging filter. If None,
+          the filter set at init is used (default None).
+        """
         self.logfile_path = logfile_path
         self.start_logging()
 
@@ -409,16 +492,26 @@ class Params(dict):
     
 
     def __getstate__(self):
-        """Used to pickle object"""
+        """Used to pickle object
+
+        :return: A copy of the dictionary.
+        """
         state = self.copy()
         return state
 
     def __setstate__(self, state):
-        """Used to unpickle object"""
+        """Used to unpickle object
+
+        :param state: Dictionary returned by
+          :py:meth:`~orb.core.Params.__getstate__`.
+        """
         self.update(state)
 
     def convert(self):
-        """Convert to a nice pickable object"""
+        """Convert to a nice pickable object
+
+        :return: A classic dict instance.
+        """
         conv = dict()
         conv.update(self)
         return conv
@@ -427,6 +520,9 @@ class Params(dict):
         """Try to save data in an HDF5 format.
 
         .. warning:: All elements might not be saved
+
+        :param path: Path to the output HDF5 file. An existing file is
+          overwritten.
         """
         data = self.convert()
         with orb.utils.io.open_hdf5(path, 'w') as f:
@@ -438,6 +534,12 @@ class Params(dict):
                     
     def load(self, path):
         """Load data from an HDF5 file saved with save method.
+
+        :param path: Path to an HDF5 file.
+
+        :return: self
+
+        .. note:: The strings are loaded as bytes.
         """
         with orb.utils.io.open_hdf5(path, 'r') as f:
             for ikey in f:
@@ -486,7 +588,11 @@ class ROParams(Params):
         dict.__setitem__(self, key, value)
     
     def reset(self, key, value):
-        """Force parameter reset"""
+        """Force parameter reset
+
+        :param key: Parameter key.
+        :param value: New value. It replaces the existing value, if any.
+        """
         dict.__setitem__(self, key, value)
 
 ################################################
@@ -499,6 +605,12 @@ class NoInstrumentConfigParams(ROParams):
     Attributes are read-only and may be defined only once.
     """
     def __getitem__(self, key):
+        """Implement self[key]. An explicit error is raised if the parameter
+        is not defined, because this generally comes from a missing
+        instrument name.
+
+        :param key: Parameter key.
+        """
         if key not in self:
             raise AttributeError("Instrument configuration not loaded. Set the option 'instrument' to a valid instrument name")
         return ROParams.__getitem__(self, key)
@@ -680,6 +792,13 @@ class Tools(object):
 
     def set_config(self, key, cast, optional=False):
         """Set configuration parameter (from the configuration file)
+
+        :param key: Parameter key.
+        :param cast: Function used to convert the string read in the
+          configuration file (e.g. int, float, str, bool). The booleans must
+          be written as 0 or 1 in the file.
+        :param optional: (Optional) If True, nothing is done when the key
+          is not in the file (default False).
         """
         if optional:
             if self._get_config_parameter(key, optional=optional) is None:
@@ -736,6 +855,13 @@ class Tools(object):
 
     def _parse_filter_name(self, filter_name):
         """Parse a filter name which can sometimes be a full filter file path
+
+        :param filter_name: Name of the filter (e.g. 'SN3') or path to a
+          filter file (e.g. '/path/to/filter_SN3.hdf5'). 'None' is converted
+          to 'FULL'.
+
+        :return: The name of the filter. An exception is raised if the
+          filter is not known.
         """
         if str(filter_name).upper() == 'NONE':
             filter_name = 'FULL'
@@ -869,6 +995,9 @@ class Tools(object):
 
         :param standard_table_name: (Optional) Name of the standard
           table file (default std_table.orb).
+        :param group: (Optional) Only the standards of this group are
+          returned. Can be 'MASSEY', 'MISC', 'CALSPEC', 'OKE' or None for
+          all the standards (default None).
         """
         groups = ['MASSEY', 'MISC', 'CALSPEC', 'OKE', None]
         if group not in groups:
@@ -1043,22 +1172,18 @@ class Tools(object):
 
         :param timeout: (Optional) Job timeout in s.
 
-        .. note:: Please refer to http://www.parallelpython.com/ for
-          sources and information on Parallel Python software
+        :return: A tuple (job server, number of CPUs), see
+          :py:func:`orb.utils.parallel.init_pp_server`.
         """
         return orb.utils.parallel.init_pp_server(
             ncpus=int(self.config.NCPUS),
             silent=silent, timeout=timeout)
 
     def _close_pp_server(self, js):
-        """
-        Destroy the parallel python job server to avoid too much
-        opened files.
+        """Close the job server once all the jobs are finished.
 
-        :param js: job server.
-        
-        .. note:: Please refer to http://www.parallelpython.com/ for
-            sources and information on Parallel Python software.
+        :param js: Job server returned by
+          :py:meth:`~orb.core.Tools._init_pp_server`.
         """
         return orb.utils.parallel.close_pp_server(js)
         
@@ -1166,8 +1291,10 @@ class ProgressBar(object):
 
     def _time_str_convert(self, sec):
         """Convert a number of seconds in a human readable string
-        
+
         :param sec: Number of seconds to convert
+
+        :return: A string, or 'unknown' if sec is None, inf or nan.
         """
         if sec is None: return 'unknown'
         if np.isinf(sec) or np.isnan(sec): return 'unknown'
@@ -1206,6 +1333,8 @@ class ProgressBar(object):
         if (self._max_index > 0):
             color = TextColor.CYAN
             self._count += 1
+            # the last REFRESH_COUNT calls are kept to compute a sliding
+            # estimate of the remaining time
             for _icount in range(self.REFRESH_COUNT - 1):
                 self._time_table[_icount] = self._time_table[_icount + 1]
                 self._index_table[_icount] = self._index_table[_icount + 1]
@@ -1223,6 +1352,7 @@ class ProgressBar(object):
             else:
                 time_to_end = None
 
+            # estimate based on the mean speed since the start
             if index > 0:
                 mean_time_to_end = (self._time_table[-1] - self._start_time) / index * (self._max_index - index) / index_by_step
             else:
@@ -1296,6 +1426,15 @@ class Indexer(Tools):
     """
 
     def __init__(self, *args, **kwargs):
+        """Init the index.
+
+        The parameters are the parameters of
+        :py:meth:`orb.core.Tools.__init__`.
+
+        :param args: Args of :py:class:`~orb.core.Tools`.
+
+        :param kwargs: Kwargs of :py:class:`~orb.core.Tools`.
+        """
         super().__init__(*args, **kwargs)
         
         self.file_groups = ['cam1', 'cam2', 'merged']
@@ -1307,6 +1446,9 @@ class Indexer(Tools):
         """Implement the evaluation of self[file_key]
 
         :param file_key: Key name of the file to be located
+
+        :return: Path to the file, or None (with a warning) if the key does
+          not exist.
         """
         if file_key in self.index:
             return str(self.index[file_key])
@@ -1338,6 +1480,11 @@ class Indexer(Tools):
     def _index2group(self, index):
         """Convert an integer (0, 1 or 2) to a group of files
         ('merged', 'cam1' or 'cam2').
+
+        :param index: Index of the group: 0 for 'merged', 1 for 'cam1' and
+          2 for 'cam2'.
+
+        :return: Name of the group.
         """
         if index == 0:
             return 'merged'
@@ -1425,23 +1572,44 @@ class Lines(Tools):
     Spectral lines rest wavelength (excerpt, all recorded lines are in
     self.air_lines_nm)::
     
-      ============ =======
+      ============ =========
         Em. Line     Air
-      ============ =======
-      [OII]3726    372.603
-      [OII]3729    372.882
-      Hepsilon     397.007
-      Hdelta       410.176
-      Hgamma       434.047
-      [OIII]4363   436.321
-      Hbeta        486.133
-      [OIII]4959   495.892
-      [OIII]5007   500.684
-      [NII]6548    654.803
-      Halpha       656.279
-      [NII]6583    658.341
-      [SII]6716    671.647
-      [SII]6731    673.085
+      ============ =========
+      H15          371.1977
+      H14          372.1945
+      [OII]3726    372.6032
+      [OII]3729    372.8815
+      H13          373.4375
+      H12          375.0158
+      H11          377.0637
+      H10          379.7904
+      H9           383.5391
+      [NeIII]3869  386.8760
+      H8           388.9056
+      Hepsilon     397.0079
+      Hdelta       410.1741
+      Hgamma       434.0471
+      [OIII]4363   436.3209
+      Hbeta        486.1333
+      [OIII]4959   495.8911
+      [OIII]5007   500.6843
+      [NII]5755    575.4590
+      HeI5876      587.5670
+      [FeVII]6087  608.7000
+      [OI]6300     630.0304
+      [SIII]6312   631.2060
+      [NII]6548    654.8050
+      Halpha       656.2819
+      [NII]6583    658.3450
+      HeI6678      667.8152
+      [SII]6716    671.6440
+      [SII]6731    673.0816
+      HeI7065      706.5215
+      [ArIII]7136  713.5790
+      [OII]7320    731.9920
+      [OII]7330    733.0190
+      [ArIII]7751  775.1110
+      ============ =========
 
     .. note: Values were taken from NIST: https://www.nist.gov/PhysRefData/ASD/lines_form.html and https://physics.nist.gov/cgi-bin/ASD/lines1.pl?spectra=H%20I&limits_type=0&unit=1&submit=Retrieve%20Data&de=0&format=0&line_out=0&en_unit=0&output=0&bibrefs=1&page_size=15&show_obs_wl=1&show_calc_wl=1&unc_out=1&order_out=0&show_av=2&tsb_value=0&A_out=0&intens_out=on&allowed_out=1&forbid_out=1&conf_out=on&term_out=on&enrg_out=on&J_out=on&level_id=001001.001.000059
       Ritz wavelength was used when more precise than observed wavelength
@@ -1542,17 +1710,26 @@ class Lines(Tools):
         """Return sky lines in a range of optical wavelength.
 
         :param nm_min: min Wavelength of the lines in nm
-        
+
         :param nm_max: max Wavelength of the lines in nm
 
         :param delta_nm: Wavelength resolution in nm as the minimum
           wavelength interval of the spectrum. Lines comprises in half
           of this interval are merged.
-        
+
         :param line_nb: (Optional) Number of the most intense lines to
           retrieve. If 0 all lines are given (default 0).
 
-        :param get_name: (Optional) If True return lines name also.
+        :param add_balmer_lines: (Optional) If True, the Balmer lines from
+          Halpha to Hepsilon which are in the range are added to the list
+          (default True).
+
+        :param get_names: (Optional) If True return lines name also.
+
+        :return: A sorted list of wavelengths in nm. If get_names is True, a
+          tuple (wavelengths, names). The name of merged lines is written
+          MEAN[line1,line2,...] and their wavelength is the mean of the
+          wavelengths weighted by the line intensities.
         """
         def merge(merged_lines):
             
@@ -1635,6 +1812,10 @@ class Lines(Tools):
         
 
     def _to_list(self, lines):
+        """Return lines if it is iterable, else a list which contains it.
+
+        :param lines: A line or an iterable of lines.
+        """
         try:
             orb.utils.validate.is_iterable(lines)
         except Exception:
@@ -1643,6 +1824,11 @@ class Lines(Tools):
 
     def get_lines_in_filter(self, filter_min_nm, filter_max_nm):
         """Return the lines contained in a range of wavelengths
+
+        :param filter_min_nm: Minimum wavelength in nm.
+        :param filter_max_nm: Maximum wavelength in nm.
+
+        :return: A list of line names.
         """
         lines = list()
         for iline in self.air_lines_nm:
@@ -1652,6 +1838,14 @@ class Lines(Tools):
         return lines
 
     def convert_lines_name(self, lines_name):
+        """Convert alternative line names to the names used in
+        `self.air_lines_nm`.
+
+        :param lines_name: List of line names.
+
+        :return: A list of line names. An exception is raised if a line is
+          not known.
+        """
         lines = list()
         for iline in lines_name:
             if not isinstance(iline, str):
@@ -1698,6 +1892,7 @@ class Lines(Tools):
         """Return the wavenumber of a line or a list of lines
 
         :param lines_name: List of line names
+        :param round_ang: (Optional) Not used (default False).
         """
         return orb.utils.spectrum.nm2cm1(
             self.get_line_nm(lines_name))
@@ -1726,6 +1921,8 @@ class Lines(Tools):
         """Convert a wavelength in nm into a rounded value in angstrom
 
         :param nm: Line wavelength in nm
+
+        :return: Wavelength in angstrom (integer).
         """
         return np.squeeze(np.rint(np.array(nm) * 10.).astype(int))
     
@@ -1796,7 +1993,12 @@ class ParamsFile(Tools):
             self.f.close()
 
     def __getitem__(self, key):
-        """implement Instance[key]"""
+        """implement Instance[key]
+
+        :param key: Index of the element.
+
+        :return: The dict of parameters stored at this index.
+        """
         return self._params_list[key]
             
     def append(self, params):
@@ -1826,6 +2028,7 @@ class ParamsFile(Tools):
         self.f.flush()
 
     def get_data(self):
+        """Return the list of dict of parameters."""
         return self._params_list
         
 ##################################################
@@ -2121,6 +2324,11 @@ class Data(object):
         self.params = ROParams(self.params) # self.params must always be an ROParams instance
         
     def __getitem__(self, key):
+        """Implement self[key]. The masked elements (where the mask is 0) are
+        returned as nans.
+
+        :param key: Any index or slice accepted by a numpy.ndarray.
+        """
         _data = self.data.__getitem__(key)
         if self.has_mask():
             if _data.size > 1:
@@ -2131,14 +2339,21 @@ class Data(object):
 
     def copy_param(self, oldkey, newkey):
         """Copy a parameter with a given key to a parameter with another
-           key. Do it only if the new key is not already set
+        key. Do it only if the new key is not already set
+
+        :param oldkey: Key of the parameter to copy. Nothing is done if it
+          does not exist.
+        :param newkey: New key.
         """
         if self.has_param(oldkey):
             if not self.has_param(newkey):
                 self.params[newkey] = self.params[oldkey]
                    
     def has_params(self):
-        """Check the presence of observation parameters"""
+        """Check the presence of observation parameters
+
+        :return: False if there is no parameter, else True.
+        """
         if self.params is None:
             raise TypeError('params should not be None')
         elif len(self.params) == 0:
@@ -2156,6 +2371,8 @@ class Data(object):
         """Get class parameter
 
         :param key: parameter key
+
+        :return: Value of the parameter
         """
         return self.params[key]
 
@@ -2163,11 +2380,16 @@ class Data(object):
         """Set class parameter
 
         :param key: parameter key
+        :param value: parameter value
         """
         self.params[key] = value
 
     def has_param(self, key):
         """Test the presence of a parameter
+
+        :param key: parameter key
+
+        :return: True if the parameter is defined
         """
         return (key in self.params)
         
@@ -2219,6 +2441,9 @@ class Data(object):
         return header
 
     def get_wcs(self):
+        """Return the WCS defined by the parameters as an astropy.wcs.WCS
+        instance. For a cube, only the two celestial axes are kept.
+        """
         naxis = None
         if self.data.ndim == 3: naxis = 2
         
@@ -2227,6 +2452,9 @@ class Data(object):
         return copy.copy(pywcs.WCS(self.get_header(), relax=True, naxis=naxis))
 
     def get_wcs_header(self):
+        """Return a FITS header which contains only the WCS keywords and the
+        size of the celestial axes.
+        """
         hdr = self.get_wcs().to_header(relax=True)
         for i in range(hdr['WCSAXES']):
             hdr['NAXIS{}'.format(i+1)] = self.shape[i]
@@ -2240,6 +2468,7 @@ class Data(object):
         self.update_params(header)
 
     def has_err(self):
+        """Return True if the uncertainty is set"""
         if self.err is None: return False
         return True
         
@@ -2252,6 +2481,7 @@ class Data(object):
         return np.copy(self.err)
         
     def has_axis(self):
+        """Return True if the axis is set"""
         if self.axis is None: return False
         return True
         
@@ -2264,6 +2494,7 @@ class Data(object):
         return np.copy(self.axis.data)
 
     def has_mask(self):
+        """Return True if the mask is set"""
         if self.mask is None: return False
         return True
         
@@ -2355,6 +2586,14 @@ class Data(object):
         """Write data to an hdf file
 
         :param path: hdf file path.
+        :param dtype: (Optional) Type of the written data. If None, complex
+          data are written as complex and the others as float (default None).
+        :param convert: (Optional) If False, the data are written with their
+          own type and dtype is ignored (default True).
+
+        .. note:: An existing file is overwritten. The parameters are written
+          as attributes; those which are not compatible with the HDF5 format
+          are skipped with a warning.
         """
         if convert is True:
             if dtype is None:
@@ -2451,6 +2690,14 @@ class Vector1d(Data):
     """
     
     def __init__(self, *args, **kwargs):
+        """Init the vector. The parameters are the parameters of
+        :py:meth:`orb.core.Data.__init__`. The data must have only one
+        dimension.
+
+        :param args: Args of :py:class:`~orb.core.Data`.
+
+        :param kwargs: Kwargs of :py:class:`~orb.core.Data`.
+        """
 
         super().__init__(*args, **kwargs)
 
@@ -2478,6 +2725,10 @@ class Vector1d(Data):
           padding, the better will be the interpolation, but the
           slower too.
 
+        :param timing: (Optional) If True, a tuple (vector, times) is
+          returned, where times lists the total time then the time of each
+          step in s, or is None if there was nothing to do (default False).
+
         :return: A new Spectrum instance
 
         .. warning:: Though much (much!) faster than pure resampling, this can
@@ -2503,6 +2754,7 @@ class Vector1d(Data):
             except Exception:
                 raise TypeError('axis must be compatible with an orb.core.Axis instance: {}'.format(type(new_axis)))
             
+        # nothing to do if both axes are the same
         if len(self.axis.data) == len(new_axis.data):
             if np.all(np.abs(self.axis.data - new_axis.data) <= 1e-8):
                 if timing:
@@ -2518,6 +2770,7 @@ class Vector1d(Data):
         data = orb.utils.spectrum.project(self.data, self.axis.data, new_axis.data, quality)
 
         if self.has_err():
+            # the uncertainty is only interpolated linearly
             new_err = scipy.interpolate.interp1d(self.axis.data.astype(np.longdouble),
                                                  self.err.astype(np.longdouble),
                                                  bounds_error=False)(new_axis.data)
@@ -2534,8 +2787,16 @@ class Vector1d(Data):
 
     def crop(self, xmin, xmax, returned_class=None):
         """Crop data. 
+
         :param xmin: xmin
         :param xmax: xmax
+        :param returned_class: (Optional) If not None, set the returned
+          class. Must be a subclass of Vector1d.
+
+        :return: The cropped vector
+
+        .. note:: xmin and xmax are used to slice the axis (`axis[xmin:xmax]`):
+          they are given in channels, not in the unit of the axis.
         """
         return self.project(Axis(self.axis[xmin:xmax]),
                             returned_class=returned_class)
@@ -2548,6 +2809,9 @@ class Vector1d(Data):
 
         :param arg: If None, no argument is supplied. Else, can be a
           float or a Vector1d instance.
+
+        :return: A new vector defined on the axis of self. The uncertainties,
+          if any, are propagated with gvar.
         """
         # check if complex
         iscomplex = False
@@ -2568,6 +2832,9 @@ class Vector1d(Data):
         else:
             raise TypeError('arg must be a float or a Vector1d instance')
 
+        # the operation is done separately on the real part and on the
+        # imaginary part. It is thus not a complex operation: the product of
+        # two complex vectors is not the complex product.
         if iscomplex:
             data_real = self.copy()
             data_imag = self.copy()
@@ -2644,6 +2911,8 @@ class Vector1d(Data):
         common part is kept.
 
         :param vector: Must be a Vector1d instance.
+
+        :return: A new vector
         """
         return self.math('add', vector)
 
@@ -2652,6 +2921,8 @@ class Vector1d(Data):
         common part is kept.
 
         :param vector: Must be a Cm1Vector1d instance.
+
+        :return: A new vector
         """
         return self.math('subtract', vector)
 
@@ -2660,6 +2931,8 @@ class Vector1d(Data):
         common part is kept.
 
         :param vector: Must be a Cm1Vector1d instance.
+
+        :return: A new vector
         """
         return self.math('multiply', vector)
 
@@ -2701,6 +2974,12 @@ class Axis(Vector1d):
         """Init class with an axis vector
 
         :param data: 1d np.ndarray.
+        :param axis: Must be None: an axis has no axis (default None).
+        :param params: (Optional) Not used (default None).
+        :param mask: Must be None (default None).
+        :param kwargs: Kwargs of :py:class:`~orb.core.Vector1d`.
+
+        .. note:: The axis must be regularly sampled and in increasing order.
         """
         if axis is not None: raise ValueError('axis must be set to None')
         if mask is not None: raise ValueError('mask must be set to None')
@@ -2861,6 +3140,9 @@ class Cm1Vector1d(Vector1d):
         return zmin, zmax
 
     def mean_in_filter(self):
+        """Return the mean of the vector weighted by the transmission of the
+        filter. The filter is defined by the parameter filter_name.
+        """
         ff = FilterFile(self.params.filter_name)
         ftrans = ff.get_transmission(self.dimx)
         return np.nansum(self.multiply(ftrans).data) / ftrans.sum()
@@ -2880,6 +3162,13 @@ class Cm1Vector1d(Vector1d):
     def change_resolution(self, resolution):
         """Return a vector with a defined resolution (note that resolution can
         only be decreased, there is no way to increase resolution)
+
+        :param resolution: Target resolution, at the center of the first
+          channel interval of the axis.
+
+        :return: A new vector. The real part of the data is convolved with a
+          Gaussian (the imaginary part is lost) and the parameter resolution is
+          updated.
         """
         if self.has_param('resolution'):
             if np.any(resolution >= self.params.resolution):
@@ -2891,6 +3180,7 @@ class Cm1Vector1d(Vector1d):
         fwhm_cm1 = mean_cm1 / resolution
         channel_width = self.axis.data[1] - self.axis.data[0]
         fwhm_pix = fwhm_cm1 / channel_width
+        # normalized Gaussian kernel, computed over 6 times its FWHM
         size = int(6 * fwhm_pix + 1)
         kernel = orb.utils.spectrum.gaussian1d(
             np.arange(-size//2, size//2+1, 1), 0, 1, 0, fwhm_pix)
@@ -2935,6 +3225,11 @@ class FilterFile(Vector1d):
         """Initialize FilterFile class.
 
         :param filter_name: Name of the filter or path to the filter file.
+        :param axis: (Optional) Not used: the axis is always read in the
+          filter file (default None).
+        :param params: (Optional) Parameters which complete the parameters
+          read in the filter file (default None).
+        :param kwargs: Kwargs of :py:class:`~orb.core.Vector1d`.
         """
         self.tools = Tools()
 
@@ -2975,6 +3270,8 @@ class FilterFile(Vector1d):
         """Project vector on a new axis
 
         :param new_axis: Axis. Must be an orb.core.Axis instance.
+
+        :return: An orb.core.Vector1d instance.
         """
         return Vector1d.project(self, new_axis, returned_class=Vector1d)
 
@@ -3031,6 +3328,11 @@ class FilterFile(Vector1d):
         
     def get_sky_lines(self, step_nb):
         """Return the sky lines in a given filter
+
+        :param step_nb: Number of steps of the cube. It gives the resolution
+          used to merge the unresolved lines.
+
+        :return: A list of wavenumbers in cm-1.
         """
         corr = orb.utils.spectrum.theta2corr(
             self.tools.config['OFF_AXIS_ANGLE_CENTER'])
@@ -3055,6 +3357,9 @@ class FilterFile(Vector1d):
         return orb.utils.spectrum.nm2cm1(_lines_nm)
 
     def get_high_order_phase(self):
+        """Return the high order phase of the filter as an
+        :py:class:`orb.fft.HighOrderPhaseCube` instance.
+        """
         params = dict(self.params)
         params['filter_name'] = self.filter_name
         import orb.fft # orb.fft imports orb.core: must be imported here
@@ -3087,6 +3392,36 @@ class WCSData(Tools, Data):
 
     def __init__(self, data, instrument=None, config=None,
                  data_prefix="./", sip=None, reset_wcs=False, **kwargs):
+        """Init the data and its WCS.
+
+        If data is the path to a FITS file, its WCS is read in its header. In
+        all the cases, the missing parameters (binning, target position, plate
+        scale, rotation...) are computed from the instrument configuration, so
+        that a first approximate WCS is always defined.
+
+        :param data: Data array or path to a file, see
+          :py:meth:`orb.core.Data.__init__`. Must have at least 2 dimensions.
+
+        :param instrument: (Optional) Instrument name. If None, it is read in
+          the file or in the params. If it cannot be found, a correct WCS must
+          be present in the file (default None).
+
+        :param config: (Optional) Configuration dictionary used to update the
+          instrument configuration (default None).
+
+        :param data_prefix: (Optional) Prefix of the created files (default
+          './').
+
+        :param sip: (Optional) An astropy.wcs.WCS instance with the SIP
+          distortion coefficients, used only if reset_wcs is True. If None,
+          the SIP of the current WCS is used (default None).
+
+        :param reset_wcs: (Optional) If True, the WCS is computed again from
+          the target_x, target_y, target_ra, target_dec, delta_x, delta_y and
+          wcs_rotation parameters (default False).
+
+        :param kwargs: Kwargs of :py:class:`~orb.core.Data`.
+        """
 
         
         if isinstance(data, str):
@@ -3198,6 +3533,8 @@ class WCSData(Tools, Data):
             target_y = float(self.dimy / 2.)
         else: target_y = self.params.target_y
 
+        # the target position is given in the frame of the camera 1: it must be
+        # transformed to the frame of the camera 2
         if self.is_cam2():
             coeffs = self.get_initial_alignment_parameters()
             
@@ -3212,6 +3549,8 @@ class WCSData(Tools, Data):
         self.params.reset('target_x', target_x)
         self.params.reset('target_y', target_y)
 
+        # default values are considered as undefined so that the TARGETR and
+        # TARGETD keywords can be used
         if 'target_ra' in self.params:
             if self.params.target_ra == self.default_params['target_ra']:
                 del self.params['target_ra']
@@ -3376,7 +3715,11 @@ class WCSData(Tools, Data):
         self.validate_wcs()
 
     def get_wcs(self, validate=True):
-        """Return the WCS of the cube as an astropy.wcs.WCS instance """
+        """Return the WCS of the cube as an astropy.wcs.WCS instance
+
+        :param validate: (Optional) If True, the WCS parameters are checked
+          first (default True).
+        """
         if validate: self.validate_wcs()
         warnings.simplefilter('ignore', category=VerifyWarning)
         warnings.simplefilter('ignore', category=AstropyUserWarning)
@@ -3416,8 +3759,12 @@ class WCSData(Tools, Data):
         :param xy: A tuple (x,y) of pixel coordinates or a list of
           tuples ((x0,y0), (x1,y1), ...)
 
-        :param deg: (Optional) If true, celestial coordinates are
-          returned in sexagesimal format (default False).
+        :param deg: (Optional) If True, celestial coordinates are
+          returned in degrees. If False, they are returned in
+          sexagesimal format (default True).
+
+        :return: An array of shape (n, 2) if deg is True, else an array
+          which contains the list of RA then the list of DEC.
 
         .. note:: it is much more efficient to pass a list of
           coordinates than run the function for each couple of
@@ -3428,6 +3775,7 @@ class WCSData(Tools, Data):
             x = [xy[0]]
             y = [xy[1]]
         elif np.size(xy) > 2 and len(xy.shape) == 2:
+            # (2, n) arrays are also accepted
             if xy.shape[0] < xy.shape[1]:
                 xy = np.copy(xy.T)
             x = xy[:,0]
@@ -3435,6 +3783,7 @@ class WCSData(Tools, Data):
         else:
             raise Exception('xy must be a tuple (x,y) of coordinates or a list of tuples ((x0,y0), (x1,y1), ...)')
 
+        # the residual distortion maps, if any, are added to the WCS
         if not self.has_dxdymaps():
             coords = np.array(
                 self.get_wcs().all_pix2world(
@@ -3457,8 +3806,10 @@ class WCSData(Tools, Data):
     def world2pix(self, radec):
         """Convert celestial coordinates to pixel coordinates
 
-        :param xy: A tuple (x,y) of celestial coordinates or a list of
-          tuples ((x0,y0), (x1,y1), ...). Must be in degrees.
+        :param radec: A tuple (ra,dec) of celestial coordinates or a list
+          of tuples ((ra0,dec0), (ra1,dec1), ...). Must be in degrees.
+
+        :return: An array of pixel coordinates of shape (n, 2).
 
         .. note:: it is much more effficient to pass a list of
           coordinates than run the function for each couple of
@@ -3526,16 +3877,20 @@ class WCSData(Tools, Data):
 
     
     def arc2pix(self, x):
-        """Convert pixels to arcseconds
+        """Convert arcseconds to pixels
 
-        :param x: a value or a vector in pixel
+        :param x: a value or a vector in arcsec
+
+        :return: a value or a vector in pixel
         """
         return np.array(x).astype(float) / self.get_scale()
 
     def pix2arc(self, x):
-        """Convert arcseconds to pixels
+        """Convert pixels to arcseconds
 
-        :param x: a value or a vector in arcsec
+        :param x: a value or a vector in pixel
+
+        :return: a value or a vector in arcsec
         """
         return np.array(x).astype(float) * self.get_scale()
 

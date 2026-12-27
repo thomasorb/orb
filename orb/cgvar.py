@@ -37,13 +37,23 @@ import warnings
 
 
 def sinc_dfdx(x):
-    """Derivative of the sinc function"""
+    """Derivative of the sinc function
+
+    :param x: 1d array of floats
+
+    :return: Derivative of sin(pi * x) / (pi * x)
+    """
     pi_x = np.pi * x
     return np.where(x != 0, (pi_x * np.cos(pi_x) - np.sin(pi_x)) / (pi_x * x), 0)
 
     
 def sinc1d(x):
-    """sinc function"""
+    """sinc function
+
+    :param x: 1d array of floats or gvar.GVar
+
+    :return: sin(pi * x) / (pi * x). It is an array of gvar.GVar if x is.
+    """
     if not isinstance(x[0], gvar.GVar):
         return np.sinc(x)
 
@@ -78,7 +88,16 @@ def dawsni(im):
     
 
 def sincgauss_real(a, b):
-    """Sincgauss function of a and b which returns a real vector.
+    """Sincgauss function of a and b (dawson formulation) which returns a real
+    vector. a = sigma / (sqrt(2) * width) and b = (x - pos) / (sqrt(2) *
+    sigma), where sigma is the width of the gaussian and pi * width =
+    fwhm / FWHM_SINC_COEFF.
+
+    :param a: Float
+
+    :param b: 1d array of floats
+
+    :return: 1d array of floats
     """
     dawson1 = scipy.special.dawsn(1j * a + b) * np.exp(2.* 1j * a *b)
     dawson2 = scipy.special.dawsn(1j * a - b) * np.exp(-2. * 1j * a *b)
@@ -90,6 +109,11 @@ def sincgauss_real(a, b):
 def sincgauss_real_erf(a, b):
     """Sincgauss function (erf formulation) of a and b which returns a
     real vector.
+
+    :param a: See :py:func:`~sincgauss_real`
+    :param b: See :py:func:`~sincgauss_real`
+
+    :return: 1d array of floats
     """
     erf1 = scipy.special.erf(a - 1j * b)
     erf2 = scipy.special.erf(a + 1j * b)
@@ -101,6 +125,14 @@ def sincgauss_real_dfdx(a, b, erf=False, f_ab=None):
     """Partial derivatives wrt. a and b of the sincgauss function.
 
     Returns real derivatives.
+
+    :param a: See :py:func:`~sincgauss_real`
+    :param b: See :py:func:`~sincgauss_real`
+    :param erf: (Optional) If True use the erf formulation (default False)
+    :param f_ab: (Optional) Value of the function if it is already known
+      (default None).
+
+    :return: A tuple (df/da, df/db)
     """
     dia = scipy.special.dawsn(1j * a)
 
@@ -121,7 +153,14 @@ def sincgauss_real_dfdx(a, b, erf=False, f_ab=None):
 
 
 def sincgauss1d(a, b, erf=False):
-    """sincgauss function"""
+    """sincgauss function
+
+    :param a: Float or gvar.GVar. See :py:func:`~sincgauss_real`
+    :param b: 1d array of floats or gvar.GVar. See :py:func:`~sincgauss_real`
+    :param erf: (Optional) If True use the erf formulation (default False)
+
+    :return: 1d array of floats, or gvar.GVar if a or b contains gvar.GVar.
+    """
     assert (np.size(a)) == 1
 
     if erf: sgr = sincgauss_real_erf
@@ -157,6 +196,11 @@ def sincgauss1d(a, b, erf=False):
 def sincgausscomplex_real(a, b):
     """Sincgausscomplex function of a and b which returns two real
     vectors instead of a complex vector.
+
+    :param a: See :py:func:`~sincgauss_real`
+    :param b: See :py:func:`~sincgauss_real`
+
+    :return: A tuple (real part, imaginary part)
     """
     dawson1 = scipy.special.dawsn(1j * a + b) * np.exp(2.* 1j * a * b)
     dawson2 = scipy.special.dawsn(b) * np.exp(a ** 2.)
@@ -168,6 +212,11 @@ def sincgausscomplex_real(a, b):
 def sincgausscomplex_real_erf(a, b):
     """Sincgausscomplex function (erf formulation) of a and b which returns two real
     vectors instead of a complex vector.
+
+    :param a: See :py:func:`~sincgauss_real`
+    :param b: See :py:func:`~sincgauss_real`
+
+    :return: A tuple (real part, imaginary part)
     """
     warnings.simplefilter("ignore")
     erf1 = scipy.special.erf(a - 1j * b)
@@ -184,6 +233,12 @@ def sincgausscomplex_real_dfdx(a, b):
     """Partial derivatives wrt. a and b of the sincgauss function.
 
     Returns real derivatives.
+
+    :param a: See :py:func:`~sincgauss_real`
+    :param b: See :py:func:`~sincgauss_real`
+
+    :return: Real part of df/da, imaginary part of df/da, real part of df/db,
+      imaginary part of df/db
     """
     dia = scipy.special.dawsn(1j * a)
     diab = scipy.special.dawsn(1j * a + b)
@@ -200,6 +255,12 @@ def sincgausscomplex_real_dfdx_erf(a, b):
     sincgauss function.
 
     Returns real derivatives.
+
+    :param a: See :py:func:`~sincgauss_real`
+    :param b: See :py:func:`~sincgauss_real`
+
+    :return: Real part of df/da, imaginary part of df/da, real part of df/db,
+      imaginary part of df/db
     """
     warnings.simplefilter("ignore")
     erfa = scipy.special.erf(-a)
@@ -225,7 +286,14 @@ def sincgauss1d_complex(a, b, erf=False):
     """The "complex" version of the sincgauss (dawson definition).
 
     This is the real sinc*gauss function when ones wants to fit both the real
-    part and the imaginary part of the spectrum."""
+    part and the imaginary part of the spectrum.
+
+    :param a: Float or gvar.GVar. See :py:func:`~sincgauss_real`
+    :param b: 1d array of floats or gvar.GVar. See :py:func:`~sincgauss_real`
+    :param erf: (Optional) If True use the erf formulation (default False)
+
+    :return: A tuple (real part, imaginary part)
+    """
 
 
     assert (np.size(a)) == 1

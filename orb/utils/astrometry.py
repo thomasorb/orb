@@ -3,6 +3,11 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: astrometry.py
 
+"""Astrometry and photometry of the stars: 2D profiles, fit of the stars,
+aperture photometry, alignment of the lists of stars, WCS registration and
+SIP distortion.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -55,7 +60,15 @@ import copy
 
 @numba.njit(cache=True, error_model="numpy")
 def _fill_gaussian_array2d(arr, h, a, dx, dy, fwhm):
-    """Compiled core of :py:meth:`~gaussian_array2d`"""
+    """Compiled core of :py:meth:`~gaussian_array2d`
+
+    :param arr: 2D array to fill (modified in place)
+    :param h: Height
+    :param a: Amplitude
+    :param dx: X position of the center
+    :param dy: Y position of the center
+    :param fwhm: FWHM
+    """
     w = fwhm / (2. * math.sqrt(2. * math.log(2.)))
     for ii in range(arr.shape[0]):
         for ij in range(arr.shape[1]):
@@ -64,7 +77,19 @@ def _fill_gaussian_array2d(arr, h, a, dx, dy, fwhm):
 
 @numba.njit(cache=True, error_model="numpy")
 def _surface_value(dimx, dimy, xc, yc, rmin, rmax, sub_div):
-    """Compiled core of :py:meth:`~surface_value`"""
+    """Compiled core of :py:meth:`~surface_value`
+
+    :param dimx: Size of the array along X
+    :param dimy: Size of the array along Y
+    :param xc: X position of the center of the annulus
+    :param yc: Y position of the center of the annulus
+    :param rmin: Minimum radius
+    :param rmax: Maximum radius
+    :param sub_div: Number of sub-pixels along each axis of a pixel
+
+    :return: A 2D array: fraction of the surface of each pixel which is in
+      the annulus
+    """
     S = np.zeros((dimx, dimy))
     # center and radii in sub-pixels
     xc = (xc + 0.5) * sub_div - 0.5
@@ -102,7 +127,16 @@ def _surface_value(dimx, dimy, xc, yc, rmin, rmax, sub_div):
 
 @numba.njit(cache=True)
 def _brute_photometry(im, star_list, kernel, box_size):
-    """Compiled core of :py:meth:`~brute_photometry`"""
+    """Compiled core of :py:meth:`~brute_photometry`
+
+    :param im: Image
+    :param star_list: Positions of the stars, an array of shape (n, 2)
+    :param kernel: Weight of the pixels of the box around a star
+    :param box_size: Size of the box. Stars which are too close to the
+      borders are ignored.
+
+    :return: Sum of the weighted fluxes of all the stars
+    """
     total_flux = 0.
     for istar in range(star_list.shape[0]):
         ix = star_list[istar,0]
@@ -288,6 +322,7 @@ class PSF(object):
     params = None
 
     def __repr__(self):
+        """Return the parameters of the profile as a string"""
         return(str(self.params))
 
     def array2d(self, nx, ny):
@@ -639,7 +674,7 @@ def fit_star(star_box, profile_name='gaussian', fwhm_pix=None,
     :param fwhm_pix: (Optional) Estimate of the FWHM in pixels. If
       None given FWHM is estimated to half the box size (default
       None).
-      
+
     :param beta: (Optional) Beta parameter of the moffat psf. Used
       only if the fitted profile is a Moffat psf (default 3.5).
 
@@ -660,7 +695,7 @@ def fit_star(star_box, profile_name='gaussian', fwhm_pix=None,
 
     :param fix_fwhm: (Optional) Fix FWHM to its estimation (default
       False).
-      
+
     :param fix_pos: (Optional) Fix position parameters (x,y) at their
       estimated value (default False).
 
@@ -694,8 +729,14 @@ def fit_star(star_box, profile_name='gaussian', fwhm_pix=None,
 
     :param saturation: (Optional) If not None, all pixels above the
       saturation level are removed from the fit (default None).
+
+    :return: A dictionary with the fitted parameters (height, amplitude, x,
+      y, fwhm, flux... and their uncertainties ``*_err``), snr, chi-square and
+      reduced-chi-square. An empty list is returned if the fit failed or was
+      rejected.
     """
     def get_background_noise(data, fwhm, posx, posy):
+        """Estimate the noise of the background around the star"""
         FWHM_SKY_COEFF = 1.5
         SUB_DIV = 10
         # background noise is computed from the std of 'sky'
@@ -725,11 +766,13 @@ def fit_star(star_box, profile_name='gaussian', fwhm_pix=None,
         return background_noise
         
     def sigma(data, ron, dcl):
+        """Uncertainty on each pixel"""
         # guessing sigma as sqrt(photon noise + readout noise^2 + dark
         # current level)
         return np.sqrt(abs(data) + (ron)**2. + dcl)
         
     def diff(free_p, free_i, fixed_p, profile, data, sig, saturation):
+        """Residual between the model and the data"""
         data_dimx = data.shape[0]
         data_dimy = data.shape[1]
         params = fixed_p
@@ -803,6 +846,8 @@ def fit_star(star_box, profile_name='gaussian', fwhm_pix=None,
         masked_params[5] = False
     
 
+    # only the free parameters are passed to the fit. The fixed ones are merged
+    # back in diff()
     free_params = guess_params[np.nonzero(masked_params)]
     free_index = np.arange(guess_params.shape[0])[np.nonzero(masked_params)]
     fixed_params[np.nonzero(masked_params)] = np.nan
@@ -1131,6 +1176,9 @@ def multi_aperture_photometry(frame, pos_list, fwhm_guess_pix,
     :param detect_fwhm: (Optional) Not implemented, must be False.
 
     :param silent: (Optional) Silent function if True (default False).
+
+    :return: A list with one dictionary of results by source, see
+      :py:func:`~orb.utils.astrometry.aperture_photometry`.
     """
     PHOT_BOXSZ_COEFF = 17
     pos_list = np.array(pos_list)
@@ -1276,6 +1324,8 @@ def compute_radec_pm(ra_deg, dec_deg, pm_ra_mas, pm_dec_mas, yr):
     :param pm_dec_mas: Proper motion along DEC axis in mas/yr
 
     :param yr: Number of years
+
+    :return: A tuple (ra, dec) in degrees
     """
     coords = astropy.coordinates.SkyCoord(
         ra=ra_deg * astropy.units.deg,
@@ -1295,6 +1345,8 @@ def ra2deg(ra):
     """Convert RA in sexagesimal format to degrees.
 
     :param ra: RA in sexagesimal format
+
+    :return: RA in degrees
     """
     if not isinstance(ra, str):        
         ra = np.array(ra, dtype=float)
@@ -1309,6 +1361,8 @@ def dec2deg(dec):
     """Convert DEC in sexagesimal format to degrees.
 
     :param dec: DEC in sexagesimal format
+
+    :return: DEC in degrees
     """
     if not isinstance(dec, str):
         try:
@@ -1328,6 +1382,10 @@ def deg2ra(deg, string=False):
     """Convert RA in degrees to sexagesimal.
 
     :param deg: RA in degrees
+    :param string: (Optional) If True, a string H:M:S is returned (default
+      False).
+
+    :return: A list [hours, minutes, seconds] or a string.
     """
     c = astropy.coordinates.SkyCoord(deg, 0, unit='deg')
     hms = c.ra.hms
@@ -1340,6 +1398,10 @@ def deg2dec(deg, string=False):
     """Convert DEC in degrees to sexagesimal.
 
     :param deg: DEC in degrees
+    :param string: (Optional) If True, a string D:M:S is returned (default
+      False).
+
+    :return: A list [degrees, minutes, seconds] or a string.
     """
     c = astropy.coordinates.SkyCoord(0, deg, unit='deg')
     dms = c.dec.dms
@@ -1356,25 +1418,27 @@ def transform_star_position_A_to_B(star_list_A, params, rc, zoom_factor,
     Optionally SIP distorsion parameters can be given.
 
     The transformation steps are::
-    
+
       dist_pix_camA -> perf_pix_camA -> geometric transformation_A2B
       -> perf_pix_camB -> dist_pix_camB
 
     :param star_list_A: List of star coordinates in the cube A.
-    
+
     :param params: Transformation parameters [dx, dy, dr, da, db].
-    
+
     :param rc: Rotation center coordinates.
-    
+
     :param zoom_factor: Zooming factor between the two cameras. Can be
       a couple (zx, zy).
-    
+
     :param sip_A: (Optional) pywcs.WCS instance containing SIP
       parameters of the frame A (default None).
-      
+
     :param sip_B: (Optional) pywcs.WCS instance containing SIP
       parameters of the frame B (default None).
-    """    
+
+    :return: The transformed list of positions
+    """
     if not isinstance(star_list_A, np.ndarray):
         star_list_A = np.array(star_list_A)
     if star_list_A.dtype != np.dtype(float):
@@ -1395,17 +1459,19 @@ def transform_wcs(wcs, params, rc, zoom_factor, sip=None, wcs_params=None):
     :param wcs: wcs.
 
     :param params: Transformation parameters [dx, dy, dr, da, db].
-        
+
     :param rc: Rotation center coordinates.
-    
+
     :param zoom_factor: Zooming factor between the two cameras. Can be
       a couple (zx, zy).
-    
+
     :param sip: (Optional) pywcs.WCS instance containing SIP
       parameters of the output wcs (default None).
 
     :param wcs_params: If already computed, accelerates the
       process. Must be obtained with compute_wcs_parameters(wcs).
+
+    :return: The transformed WCS
     """
     if np.size(zoom_factor) == 2:
         zx = zoom_factor[0]
@@ -1441,7 +1507,11 @@ def transform_wcs(wcs, params, rc, zoom_factor, sip=None, wcs_params=None):
     return wcsB
        
 def bin_wcs(wcs, binning):
-    """Return a binned wcs"""
+    """Return a binned wcs
+
+    :param wcs: astropy.wcs.WCS instance
+    :param binning: Binning factor. Must be > 1 (converted to an integer).
+    """
     assert binning > 1, 'binning must be > 1'
     assert isinstance(wcs, astropy.wcs.WCS), 'WCS must be an astropy.wcs.WCS instance'
     binning = int(binning)
@@ -1456,6 +1526,12 @@ def bin_wcs(wcs, binning):
     return wcs
 
 def bin_header(hdr, binning):
+    """Return a FITS header with the WCS of the binned image.
+
+    :param hdr: astropy.io.fits.Header instance (modified in place)
+
+    :param binning: Binning factor. Must be > 1 (converted to an integer).
+    """
     assert binning > 1, 'binning must be > 1'
     wcs = bin_wcs(astropy.wcs.WCS(hdr), binning)
     
@@ -1471,7 +1547,7 @@ def bin_header(hdr, binning):
 def get_profile(profile_name):
     """Return the PSF profile class corresponding to the given profile name.
 
-    :param profile name: The name of the PSF profile. Must be 'moffat'
+    :param profile_name: The name of the PSF profile. Must be 'moffat'
       or 'gaussian'.
     
     """
@@ -1607,6 +1683,7 @@ def multi_fit_stars(frame, pos, box_size, height_guess=np.nan,
         boxes /= np.nanmax(boxes, axis=(1,2), keepdims=True)
 
     def guess_shift(marginal):
+        """Estimate the shift of the stars along one axis"""
         marginal = np.abs(marginal)
         marginal = marginal - np.min(marginal)
         shift_arg = np.argmax(marginal) - box_size / 2.
@@ -1681,6 +1758,7 @@ def multi_fit_stars(frame, pos, box_size, height_guess=np.nan,
     free = np.concatenate((np.repeat(stars_free, star_nb), cov_free))
 
     def get_stars_params(free_p):
+        """Build the parameters of each star from the free parameters"""
         all_p[free] = free_p
         params = _get_stars_params(all_p, star_nb, dimx / 2., dimy / 2.)
         if sip is not None:
@@ -1770,10 +1848,10 @@ def fit_stars_in_frame(frame, star_list, box_size,
     """Fit stars in a frame.
 
     .. note:: 2 fitting modes are possible:
-    
+
       * Individual fit mode [multi_fit=False]: Stars are all fit
         independantly.
-      
+
       * Multi fit mode [multi_fit=True]: Stars are fitted all together
         considering that the position pattern is well known, the same
         shift in x and y will be applied. Optionally the pattern can be
@@ -1826,7 +1904,7 @@ def fit_stars_in_frame(frame, star_list, box_size,
 
     :param fwhm_min: (Optional) Minimum valid FWHM of the fitted star
       (default 0.5)
-      
+
     :param silent: (Optional) If True no messages are printed (default
       True).
 
@@ -1851,11 +1929,11 @@ def fit_stars_in_frame(frame, star_list, box_size,
       more precise but this can lead to errors if the stars positions
       are not already well known. Valid only in individual fit mode
       [multi_fit=False] (default False).
-          
+
     :param readout_noise: (Optional) Readout noise in ADU/pixel (can
       be computed from bias frames: std(master_bias_frame)) (default
       10.)
-    
+
     :param dark_current_level: (Optional) Dark current level in
       ADU/pixel (can be computed from dark frames:
       median(master_dark_frame)) (default 0.)
@@ -1899,8 +1977,15 @@ def fit_stars_in_frame(frame, star_list, box_size,
       value is used in the fit functions and will be fixed for fit and
       aperture photometry. Note also that in this case
       local_background is automatically set to False (default None).
-    
-    :return: Parameters of a 2D fit of the stars positions.
+
+    :param filter_background: (Optional) If True, the background is filtered
+      before the profile fitting. The aperture photometry is done on the
+      original frame (default False).
+
+    :return: A list with the fit results of each star, a dictionary (see
+      :py:func:`~orb.utils.astrometry.fit_star`) or None if the fit
+      failed. It can be converted to a pandas.DataFrame with
+      :py:func:`~orb.utils.astrometry.fit2df`.
 
     .. seealso:: :py:meth:`astrometry.Astrometry.load_star_list` to load
       a predefined list of stars or
@@ -1909,7 +1994,6 @@ def fit_stars_in_frame(frame, star_list, box_size,
 
     .. seealso:: :meth:`utils.astrometry.fit_star` and
       :meth:`multi_fit_stars`
-
     """
     BOX_COEFF = 7. # Coefficient to redefine the box size if the
                    # fitted FWHM is too large
@@ -2213,14 +2297,18 @@ def fit_stars_in_frame(frame, star_list, box_size,
 def fit_wcs_from_points(
     xy, world_coords, proj_point="center", projection="TAN", sip_degree=None
 ):
-    """
-    Given two matching sets of coordinates on detector and sky,
+    """Given two matching sets of coordinates on detector and sky,
     compute the WCS.
 
     Fits a WCS object to matched set of input detector and sky coordinates.
     Optionally, a SIP can be fit to account for geometric
     distortion. Returns an `~astropy.wcs.WCS` object with the best fit
     parameters for mapping between input pixel and sky coordinates.
+
+    This is a modified version of
+    astropy.wcs.utils.fit_wcs_from_points(): the fits use a robust loss
+    function (soft_l1 for the linear terms, cauchy for the SIP), which
+    makes the result less sensitive to the badly matched stars.
 
     The projection type (default 'TAN') can passed in as a string, one of
     the valid three-letter projection codes - or as a WCS object with
@@ -2231,46 +2319,44 @@ def fit_wcs_from_points(
     point, but take care when using this option as non-projection related
     keywords in the input might cause unexpected behavior.
 
-    Notes
-    -----
-    - The fiducial point for the spherical projection can be set to 'center'
-      to use the mean position of input sky coordinates, or as an
+    :param xy: Tuple (x, y) of pixel coordinates (numpy.ndarray). These
+      should be in FITS convention, starting from (1,1) as the center of the
+      bottom-left pixel.
+
+    :param world_coords: SkyCoord object with world coordinates.
+
+    :param proj_point: (Optional) Defaults to 'center', in which the geometric
+      center of input world coordinates will be used as the projection
+      point. To specify an exact point for the projection, a SkyCoord object
+      with a coordinate pair can be passed in. For consistency, the units and
+      frame of these coordinates will be transformed to match world_coords if
+      they don't.
+
+    :param projection: (Optional) Three letter projection code, of any of
+      standard projections defined in the FITS WCS standard. Optionally, a WCS
+      object with projection keywords set may be passed in (default 'TAN').
+
+    :param sip_degree: (Optional) If set to a non-zero integer value, will
+      fit SIP of degree sip_degree to model geometric distortion. Defaults to
+      None, meaning no distortion corrections will be fit.
+
+    :return: The best-fit WCS to the points given.
+
+    .. note:: The fiducial point for the spherical projection can be set to
+      'center' to use the mean position of input sky coordinates, or as an
       `~astropy.coordinates.SkyCoord` object.
-    - Units in all output WCS objects will always be in degrees.
-    - If the coordinate frame differs between `~astropy.coordinates.SkyCoord`
-      objects passed in for ``world_coords`` and ``proj_point``, the frame for
-      ``world_coords``  will override as the frame for the output WCS.
-    - If a WCS object is passed in to ``projection`` the CD/PC matrix will
-      be used as an initial guess for the fit. If this is known to be
+
+      Units in all output WCS objects will always be in degrees.
+
+      If the coordinate frame differs between
+      `~astropy.coordinates.SkyCoord` objects passed in for world_coords and
+      proj_point, the frame for world_coords will override as the frame for
+      the output WCS.
+
+      If a WCS object is passed in to projection the CD/PC matrix will be
+      used as an initial guess for the fit. If this is known to be
       significantly off and may throw off the fit, set to the identity matrix
       (for example, by doing wcs.wcs.pc = [(1., 0.,), (0., 1.)])
-
-    Parameters
-    ----------
-    xy : (`numpy.ndarray`, `numpy.ndarray`) tuple
-        x & y pixel coordinates.  These should be in FITS convention, starting
-        from (1,1) as the center of the bottom-left pixel.
-    world_coords : `~astropy.coordinates.SkyCoord`
-        Skycoord object with world coordinates.
-    proj_point : 'center' or ~astropy.coordinates.SkyCoord`
-        Defaults to 'center', in which the geometric center of input world
-        coordinates will be used as the projection point. To specify an exact
-        point for the projection, a Skycoord object with a coordinate pair can
-        be passed in. For consistency, the units and frame of these coordinates
-        will be transformed to match ``world_coords`` if they don't.
-    projection : str or `~astropy.wcs.WCS`
-        Three letter projection code, of any of standard projections defined
-        in the FITS WCS standard. Optionally, a WCS object with projection
-        keywords set may be passed in.
-    sip_degree : None or int
-        If set to a non-zero integer value, will fit SIP of degree
-        ``sip_degree`` to model geometric distortion. Defaults to None, meaning
-        no distortion corrections will be fit.
-
-    Returns
-    -------
-    wcs : `~astropy.wcs.WCS`
-        The best-fit WCS to the points given.
     """
     from scipy.optimize import least_squares
 
@@ -2476,6 +2562,8 @@ def histogram_registration(star_list1, star_list2, dimx, dimy, xy_bins):
       angle between each list. It is better to use it on a range of
       angles (steps of 0.5 degree) to make sure the best correlation
       is found.
+
+    :return: A tuple (maximum of the correlation, dx, dy)
     """
 
     hist_bins = np.linspace(0, max(dimx, dimy), xy_bins)
@@ -2528,8 +2616,6 @@ def create_wcs(target_x, target_y, deltax, deltay, target_ra,
                target_dec, rotation, sip=None):
     """Create a WCS with an optional SIP distortion model.
 
-    :param wcs: Original WCS. If None, a 2 axis WCS is created instead.
-
     :param target_x: Target X position in pixels
 
     :param target_y: Target Y position in pixels
@@ -2537,7 +2623,7 @@ def create_wcs(target_x, target_y, deltax, deltay, target_ra,
     :param deltax: Plate scale in arcdeg / pixel along X axis (don't forget to
       divide by 3600 if originally in arcsec by pixels)
 
-    :param deltax: Plate scale in arcdeg / pixel along Y axis (don't forget to
+    :param deltay: Plate scale in arcdeg / pixel along Y axis (don't forget to
       divide by 3600 if originally in arcsec by pixels)
 
     :param target_ra: Target RA
@@ -2547,6 +2633,8 @@ def create_wcs(target_x, target_y, deltax, deltay, target_ra,
     :param rotation: Rotation angle
 
     :param sip: (Optional) astropy.WCS instance containing a valid SIP.
+
+    :return: An astropy.wcs.WCS instance
     """
 
     _wcs = pywcs.WCS(naxis=2) # a new WCS must be created. Never update
@@ -2573,7 +2661,23 @@ def create_wcs(target_x, target_y, deltax, deltay, target_ra,
     return _wcs
 
 def _get_wcs_parameters(wcs, fix_rc=None, randsize=1e4):
-    """see get_wcs_parameters
+    """Core of :py:func:`~orb.utils.astrometry.get_wcs_parameters`.
+
+    The plate scales and the rotation angle are optimized so that a WCS
+    created with :py:func:`~orb.utils.astrometry.create_wcs` gives the same
+    positions as the input WCS on a random set of stars.
+
+    :param wcs: An astropy.wcs.WCS instance
+
+    :param fix_rc: (Optional) Target position (x, y) in pixels. If None, the
+      reference pixel of the WCS is used (default None).
+
+    :param randsize: (Optional) Distance in pixels from the origin of the
+      random stars (default 1e4).
+
+    :return: A list [target_x, target_y, deltax, deltay, target_ra,
+      target_dec, rotation]. An exception is raised if the precision is not
+      sufficient: another try may work because the stars are random.
     """
     if not isinstance(wcs, pywcs.WCS):
         raise TypeError('wcs is a {} but it must be an astropy.wcs.WCS instance.'.format(type(wcs)))
@@ -2662,6 +2766,8 @@ def brute_force_guess(image, star_list, x_range, y_range, r_range,
                       raise_border_error=True):
     """Determine a precise alignment guess by brute force.
 
+    :param image: Image in which the stars are looked for
+
     :param star_list: List of star position. Must be given in pixels.
 
     :param x_range: range of x values to check
@@ -2675,6 +2781,9 @@ def brute_force_guess(image, star_list, x_range, y_range, r_range,
       None.
 
     :param zoom_factor: zoom_factor
+
+    :param box_size: Size in pixels of the box around each star in which the
+      flux is measured. Made odd if needed.
 
     :param verbose: (Optional) If True, print some informations
       (default True).
@@ -2691,7 +2800,9 @@ def brute_force_guess(image, star_list, x_range, y_range, r_range,
       if the returned guess is on the border of the brute force grid
       (defaut True).
 
-    """    
+    :return: A tuple (dx, dy, dr, guess matrix) with the parameters which
+      maximize the mean flux at the position of the stars.
+    """
     def get_total_flux(guess_list, image, star_list,
                        rc, zoom_factor, box_size, kernel, _wcs_str, _wcsp, _wcs2_str):
         """Return the sum of the flux around a transformed list of
@@ -2890,6 +3001,8 @@ def world2pix(hdr, dimx, dimy, star_list_deg, dxmap, dymap):
     .. note:: it is much more effficient to pass a list of coordinates
       than run the function for each couple of coordinates you want to
       transform.
+
+    :return: An array of pixel positions of shape (n, 2)
     """
     dxspl = interpolate.RectBivariateSpline(
         np.linspace(0, dimx, dxmap.shape[0]),
@@ -2941,6 +3054,8 @@ def pix2world(hdr, dimx, dimy, star_list_pix, dxmap, dymap):
     .. note:: it is much more effficient to pass a list of coordinates
       than run the function for each couple of coordinates you want to
       transform.
+
+    :return: An array of coordinates in degrees of shape (n, 2)
     """
     dxspl = interpolate.RectBivariateSpline(
         np.linspace(0, dimx, dxmap.shape[0]),
@@ -2977,9 +3092,12 @@ def realign_images(_cube):
 
     .. warning:: This procedure is robust but very slow. Do not use it
       to realign a large number of images.
-    """    
+
+    :return: The realigned cube. The input cube is modified.
+    """
     im1 = _cube[:,:,0]
     dimz = _cube.shape[2]
+    # the sources are the groups of the brightest pixels
     src1_list = np.nonzero(im1 > np.nanpercentile(im1, 99.9))
     agg1_list = orb.utils.misc.aggregate_pixels(src1_list)
 
@@ -3004,6 +3122,8 @@ def realign_images(_cube):
         isrcx2 = np.array(isrcx2)
         isrcy2 = np.array(isrcy2)
 
+        # displacement between each source and its nearest neighbour in the other
+        # image
         neix = list()
         neiy = list()
         for ii in range(isrcx.size):
@@ -3025,6 +3145,12 @@ def realign_images(_cube):
 
 def fit2df(fit):
     """Convert fit results to a pandas.DataFrame instance
+
+    :param fit: List of dictionaries, one by star. A star with no result is
+      given as None.
+
+    :return: A pandas.DataFrame with one row by star (nans if there is no
+      result), or None if all the stars are None.
     """
     df = dict()
     keys = None
@@ -3058,6 +3184,11 @@ def fit2df(fit):
 
 def df2list(sources):
     """Convert a sources pandas.DataFrame instance to a list of positions
+
+    :param sources: A pandas.DataFrame with the columns x and y (or xcentroid
+      and ycentroid).
+
+    :return: An array of shape (n, 2)
     """
     if not isinstance(sources, pandas.DataFrame):
         raise TypeError('sources is a {} but must be a pandas.DataFrame instance'.format(
@@ -3073,10 +3204,11 @@ def load_star_list(star_list, remove_nans=False):
     """Load a list of stars coordinates from an hdffile, a pandas
     DataFrame, a numpy.ndarray or a 2 columns text file.
 
-    :star_list: can be a np.ndarray of shape (n, 2) or a path to a star list
+    :param star_list: can be a np.ndarray of shape (n, 2) or a path to a star list
 
     :param remove_nans: If True, Nans are removed from the output star list
 
+    :return: An array of shape (n, 2)
     """
     if isinstance(star_list, str):
         try:
@@ -3114,6 +3246,9 @@ def compute_alignment_vectors(fit_results, min_coeff=0.2):
     :param min_coeff: The minimum proportion of stars correctly fitted
       to assume a good enough calculated disalignment (default 0.2).
 
+    :return: A tuple (alignment_vector_x, alignment_vector_y,
+      alignment_error): displacement in pixels of each frame with respect to
+      the first one, and its dispersion.
     """
     star_nb = len(fit_results[0])
     if star_nb < 4: 
@@ -3159,6 +3294,22 @@ def compute_alignment_vectors(fit_results, min_coeff=0.2):
 
             
 def fit_wcs(star_list_pix, star_list_deg, wcs, fitsip=False):
+    """Fit the parameters of a WCS (plate scales, target coordinates and
+    rotation) on a list of matched stars. The reference pixel and the SIP are
+    not modified.
+
+    :param star_list_pix: Positions of the stars in pixels, an array of shape
+      (n, 2).
+
+    :param star_list_deg: RA/DEC of the same stars in degrees, an array of
+      shape (n, 2).
+
+    :param wcs: Initial WCS
+
+    :param fitsip: (Optional) Not implemented, must be False (default False).
+
+    :return: The fitted WCS
+    """
 
 
     def diff(p):
@@ -3198,8 +3349,41 @@ def fit_wcs(star_list_pix, star_list_deg, wcs, fitsip=False):
     
 
 def match_star_lists(wcs, sl1deg, sl2pix, rc, xyrange=(500, 50), rrange=(6,1), zrange=(0.03, 0.015), nsteps=7):
+    """Match a list of catalog stars with a list of stars detected in an image.
+
+    The displacement (dx, dy), rotation and zoom which give the smallest
+    distances between both lists are searched on a grid. The grid is then
+    centered on the best values and refined at each step.
+
+    :param wcs: Initial WCS of the image
+
+    :param sl1deg: Catalog, an array of shape (n, 2) with RA/DEC in degrees
+
+    :param sl2pix: Positions of the detected stars in pixels, an array of
+      shape (n, 2)
+
+    :param rc: Rotation center (x, y) in pixels
+
+    :param xyrange: (Optional) Tuple (maximum, step) of the displacement in
+      pixels (default (500, 50)).
+
+    :param rrange: (Optional) Tuple (maximum, step) of the rotation angle in
+      degrees (default (6, 1)).
+
+    :param zrange: (Optional) Tuple (maximum, step) of the zoom difference
+      (default (0.03, 0.015)).
+
+    :param nsteps: (Optional) Number of steps, including the first one
+      (default 7).
+
+    :return: A tuple (corrected WCS, indexes of the matched stars in sl1deg,
+      indexes of the matched stars in sl2pix).
+    """
 
     def dist(big, small):
+        """Sum of the distances to the closest star. The worst half is not
+        considered.
+        """
         d = list()
         for istar in small:
             r = np.sqrt(np.sum((big - istar)**2, axis=1))
@@ -3208,6 +3392,9 @@ def match_star_lists(wcs, sl1deg, sl2pix, rc, xyrange=(500, 50), rrange=(6,1), z
         return np.sum(d[d < np.nanmedian(d)])
     
     def match(big, small, maxr=30):
+        """Return the indexes, in both lists, of the stars at a squared distance
+        smaller than maxr
+        """
         bigm = list()
         smallm = list()
         index = 0
@@ -3220,6 +3407,9 @@ def match_star_lists(wcs, sl1deg, sl2pix, rc, xyrange=(500, 50), rrange=(6,1), z
         return bigm, smallm
 
     def brute(big, small, xran, yran, rran, zran):
+        """Try all the parameters of a grid and return the best ones: [dx, dy, dr,
+        zoom, distance]
+        """
         logging.info('starting brute force matching')
         print_range(xran, 'x')
         print_range(yran, 'y')
@@ -3243,6 +3433,7 @@ def match_star_lists(wcs, sl1deg, sl2pix, rc, xyrange=(500, 50), rrange=(6,1), z
         return np.array(best)
 
     def rebrute(best, wcs, xran, yran, rran, zran, factor=2):
+        """Apply the best parameters to the WCS and restart on a finer grid"""
         xstep = xran[1] - xran[0]
         ystep = yran[1] - yran[0]
         rstep = rran[1] - rran[0]
@@ -3262,6 +3453,9 @@ def match_star_lists(wcs, sl1deg, sl2pix, rc, xyrange=(500, 50), rrange=(6,1), z
         logging.info('   {}range: {}:{}:{}'.format(dim, ran[0], ran[-1], ran[1] - ran[0]))
 
     def get_lists(best, wcs):
+        """Return both lists in pixels (the longest first) and the WCS updated with
+        the best parameters
+        """
         if best is not None:
             if not inverted:
                 wcs = transform_wcs(
@@ -3324,6 +3518,7 @@ def dflist2arr(df, key):
     :param df: list of DataFrames
     :param key: Can be flux, aperture_flux, flux_err, aperture_flux_err, etc.
 
+    :return: An array of shape (number of stars, number of frames)
     """
     _photom = list()
     _len = None
@@ -3347,7 +3542,7 @@ def fit_sip_from_points(xy, radec, sip_order=None, proj_point=None):
     """Return a fitted WCS with SIP. 
 
     This is a simple wrapper around astropy.wcs.utils.fit_wcs_from_points().
-    
+
     :param xy: (x,y) tuple in pixels
 
     :param radec: (ra, dec) tuple in degrees
@@ -3355,6 +3550,9 @@ def fit_sip_from_points(xy, radec, sip_order=None, proj_point=None):
     :param sip_order: SIP order. If SIP is None, the returned WCS will
       not contain SIP.
 
+    :param proj_point: (Optional) Tuple (ra, dec) in degrees of the
+      projection point. If None, the center of the points is used (default
+      None).
     """
     if proj_point is None:
         proj_point = 'center'
@@ -3383,10 +3581,25 @@ def fit_sip_from_points(xy, radec, sip_order=None, proj_point=None):
 import photutils.centroids
 
 def photutils_fit_stars(im, sl, fwhm=0.4, fast=False):
-    """
-    im: orb.image.Image
-    sl: star list as a pandas.DataFrame containg ra and dec columns
-    fwhm: fwhm in arcsec
+    """Fit the position of the stars with photutils centroids.
+
+    :param im: An orb.image.Image instance or a numpy.ndarray
+
+    :param sl: Star list: a pandas.DataFrame containing ra and dec columns or
+      an array of shape (n, 2). If im is a numpy.ndarray, the positions must
+      be given in pixels.
+
+    :param fwhm: (Optional) FWHM in arcsec (or in pixels if im is a
+      numpy.ndarray) (default 0.4).
+
+    :param fast: (Optional) If True, the center of mass is used instead of a
+      2D Gaussian fit (default False).
+
+    :return: A pandas.DataFrame with, for each star, its initial position
+      (xi, yi), its fitted position (x, y), the difference (dx, dy) and the
+      maximum around the star (flux, amplitude). The uncertainties x_err and
+      y_err are set to 0. Stars at less than 50 pixels from the borders or
+      from a nan are not fitted.
     """
     if isinstance(sl, np.ndarray):
         newsl = pandas.DataFrame()

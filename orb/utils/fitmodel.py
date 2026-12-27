@@ -82,6 +82,8 @@ def faddeeva(z):
     """Faddeeva function w(z) = exp(-z**2) * erfc(-1j * z), for Im(z) >= 0
 
     :param z: Complex number
+
+    :return: Complex value w(z)
     """
     if z.real**2 + z.imag**2 > 64.:
         # continued fraction (Laplace)
@@ -126,8 +128,10 @@ def _fill_sinc(xmin, pos, fwhm, shape, dpos, dfwhm):
 
 @numba.njit(cache=True, error_model="numpy")
 def _fill_gaussian(xmin, pos, fwhm, shape, dpos, dfwhm):
-    """Compute a gaussian of amplitude 1 and its derivatives (same
-    parameters as _fill_sinc)"""
+    """Compute a gaussian of amplitude 1 and its derivatives with respect to its
+    position and to its FWHM. The parameters are those of
+    :py:func:`_fill_sinc`.
+    """
     width = fwhm / GAUSS_COEFF
     for i in range(shape.size):
         u = (xmin + i - pos) / width
@@ -437,6 +441,23 @@ class CompiledModel(object):
         self.line_nb = kinds.shape[0]
 
     def _run(self, p, xrange, model, jac, models):
+        """Evaluate the model and, if asked, its derivatives and components.
+
+        :param p: Array of the free parameters
+
+        :param xrange: Tuple (first channel, last channel) of the evaluated
+          part of the vector.
+
+        :param model: Output array for the model
+
+        :param jac: Output array for the derivatives
+
+        :param models: Output array for the components of the model
+
+        .. note:: The output arrays are filled in place. A ValueError is
+          raised if a line falls outside of the range of the filter. See
+          :py:func:`_evaluate`.
+        """
         if not _evaluate(p, xrange[0], xrange[1], *self.args,
                          model, jac, models):
             raise ValueError('at least one line is out of the filter range')

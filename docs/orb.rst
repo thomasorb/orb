@@ -12,6 +12,8 @@ Subpackages
 Submodules
 ----------
 
+The modules ``orb.cgvar`` and ``orb.cutils`` only keep the old names of functions which are
+now in ``orb.utils``. Use the functions of ``orb.utils`` in a new code.
 
 orb.cgvar module
 ----------------
@@ -85,16 +87,16 @@ orb.old module
     :undoc-members:
     :show-inheritance:
 
-orb.image photometry
---------------------
+orb.photometry module
+---------------------
 
 .. automodule:: orb.photometry
     :members:
     :undoc-members:
     :show-inheritance:
 
-orb.sim
--------
+orb.sim module
+--------------
 
 .. automodule:: orb.sim
     :members:

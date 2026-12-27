@@ -3,6 +3,8 @@
 # author : Thomas Martin (thomas.martin.1@ulaval.ca)
 # File: constants.py
 
+"""Physical and numerical constants (CGS units unless stated otherwise)"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -29,10 +31,10 @@ import math, os
 
 
 FWHM_COEFF = abs(2.*math.sqrt(2. * math.log(2.)))
-"""Coefficient used to convert the width of a gaussian function to its FWHM (line_fwhm = line_width * FWHM)"""
+"""Coefficient used to convert the width of a gaussian function to its FWHM (line_fwhm = line_width * FWHM_COEFF)"""
 
 FWHM_SINC_COEFF = 1.20671
-"""Coefficien used to determine sinc fwhm"""
+"""Coefficient used to compute the FWHM of a sinc (FWHM = 1.20671 * distance between the center and the first zero)"""
 
 LIGHT_VEL_KMS = 299792.458
 """Velocity of the light in the vacuum in km.s-1"""
@@ -52,7 +54,7 @@ VIZIER_URL_CA = "http://vizier.hia.nrc.ca/viz-bin/"
 """Vizier URL in Canada """
 
 VIZIER_URL = "http://webviz.u-strasbg.fr/viz-bin/"
-"""Vizier URL in Canada """
+"""Vizier URL in Strasbourg """
 
 PLANCK = 6.6260755e-27
 """Planck constant in erg.s """

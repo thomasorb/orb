@@ -3,6 +3,8 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: log.py
 
+"""Functions used to set up the logging."""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -22,6 +24,9 @@
 
     
 def setup_socket_logging():
+    """Send the log messages of the current process to the TCP server started by
+    :py:class:`orb.core.Logger` in debug mode. Used by the parallel workers.
+    """
     import logging
     import logging.handlers
     rootLogger = logging.getLogger()

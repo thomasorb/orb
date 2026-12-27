@@ -29,6 +29,14 @@ orb.utils.fft module
     :undoc-members:
     :show-inheritance:
 
+orb.utils.filters module
+------------------------
+
+.. automodule:: orb.utils.filters
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 orb.utils.fit module
 --------------------
 
@@ -41,6 +49,14 @@ orb.utils.fitmodel module
 -------------------------
 
 .. automodule:: orb.utils.fitmodel
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
+orb.utils.graph module
+----------------------
+
+.. automodule:: orb.utils.graph
     :members:
     :undoc-members:
     :show-inheritance:

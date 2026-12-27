@@ -1,3 +1,9 @@
+
+"""Classes used to read the cubes written with the old formats: folders of
+FITS files and HDF5 files made of frames or quadrants. They are only used
+to convert these cubes or to read them as the new ones.
+"""
+
 import os
 import sys
 import time
@@ -91,7 +97,12 @@ class Cube(orb.core.Tools):
         self.shape = (self.dimx, self.dimy, self.dimz)
 
     def __getitem__(self, key):
-        """Getitem special method"""
+        """Getitem special method
+
+        :param key: Any index accepted by a numpy.ndarray
+
+        :return: The indexed data
+        """
         return self._data.__getitem__(key)
 
     def _get_default_slice(self, _slice, _max):
@@ -394,9 +405,13 @@ class HDFCube(Cube):
         
     def __getitem__(self, key):
         """Implement the evaluation of self[key].
-        
+
         .. note:: To make this function silent just set
           Cube()._silent_load to True.
+
+        :param key: Tuple of 3 indexes or slices
+
+        :return: A numpy.ndarray without the axes of length one
         """
         def slice_in_quad(ax_slice, ax_min, ax_max):
             ax_range = list(range(ax_min, ax_max))

@@ -3,6 +3,10 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: photometry.py
 
+"""Functions used to handle the photometry of the instruments: conversion
+between magnitude, flux and counts, efficiency of the optics and detection.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -35,7 +39,7 @@ def flambda2ABmag(flambda, lam):
 
     :param flambda: Flux in erg/cm2/s/A. Can be an array.
 
-    :param lambda: Wavelength in A of the Flux. If flambda is an array
+    :param lam: Wavelength in A of the Flux. If flambda is an array
       lambda must have the same shape.
     """
     fnu = lam**2. / orb.constants.LIGHT_VEL_AAS * flambda
@@ -63,6 +67,8 @@ def fnu2flambda(fnu, nu):
 
     :param fnu: Flux in erg/cm2/s/Hz
     :param nu: frequency in Hz
+
+    :return: Flux in erg/cm2/s/A
     """
     return fnu * nu**2. / orb.constants.LIGHT_VEL_AAS
 
@@ -70,6 +76,8 @@ def lambda2nu(lam):
     """Convert lambda in Ang to nu in Hz
 
     :param lam: Wavelength in angstrom
+
+    :return: Frequency in Hz
     """
     return orb.constants.LIGHT_VEL_AAS / lam
 
@@ -79,6 +87,8 @@ def ABmag2flambda(ABmag, lam):
     :param ABmag: A magnitude in the AB magnitude system
 
     :param lam: Wavelength in angstrom
+
+    :return: Flux in erg/cm2/s/A
     """
     return fnu2flambda(ABmag2fnu(ABmag), lambda2nu(lam))
 
@@ -89,6 +99,8 @@ def ext2trans(ext, airmass):
     :param ext: extinction
 
     :param airmass: airmass
+
+    :return: Transmission, 10^(-ext * airmass / 2.5)
     """
     return 10**(-ext*airmass/2.5)
 
@@ -156,6 +168,8 @@ def compute_optimal_texp(star_flux, seeing, plate_scale,
     :param seeing: Star FWHM in arcsec
     :param plate_scale: Size of 1 pixel in arcsec.
     :param saturation: (Optional) Saturation value (default 30000).
+
+    :return: Exposure time in s
     """
 
     logging.info('Optimal exposure time is computed for a saturation value of: {} counts'.format(saturation))
@@ -198,11 +212,13 @@ def fit_std_spectrum(real_spectrum, std_spectrum, polydeg=2):
 
 
 def convert_cm1_flux2fluxdensity(a, cm1_axis):
-    """ Convert a spectrum in X/s to X/s/A (X may be ADU or erg/cm^2)
+    """Convert a spectrum in X/s to X/s/A (X may be ADU or erg/cm^2)
 
     :param a: spectrum
 
     :param cm1_axis: Axis of the spectrum in cm-1
+
+    :return: Spectrum divided by the width of its channels in angstrom
     """
 
     _cm1_axis_plus1 = np.hstack((cm1_axis, cm1_axis[-1]
@@ -233,6 +249,10 @@ def compute_flux_calibration_vector(re_spectrum, th_spectrum,
     :param filter_min_pix: Filter min position in pixels
 
     :param filter_max_pix: Filter max position in pixels
+
+    :return: A tuple (axis in cm-1, flux calibration vector in erg/cm^2/ADU)
+
+    .. note:: th_spectrum is modified in place: it is set to NaN outside of the filter.
     """
     
     std_step_nb = re_spectrum.shape[0]

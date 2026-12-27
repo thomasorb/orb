@@ -3,6 +3,10 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: fit.py
 
+"""Functions used to prepare the fits: estimation of the velocity and of the
+flux of the emission lines, and creation of the input parameters.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -32,9 +36,12 @@ import copy
 
 def vel2sigma(vel, lines, axis_step):
     """Convert a velocity in km/s to a broadening in channels.
+
     :param vel: velocity in km/s
     :param lines: line position in the unit of axis_step
     :param axis_step: axis step size
+
+    :return: broadening in channels (always positive)
     """
     sigma = lines * vel / orb.constants.LIGHT_VEL_KMS
     sigma /= axis_step # convert sigma cm-1->pix
@@ -43,9 +50,12 @@ def vel2sigma(vel, lines, axis_step):
 
 def sigma2vel(sigma, lines, axis_step):
     """Convert a broadening in channels to a velocity in km/s
+
     :param sigma: broadening in channels
     :param lines: line position in the unit of axis_step
     :param axis_step: axis step size
+
+    :return: velocity in km/s (always positive)
     """
     vel = sigma * axis_step # convert sigma pix->cm-1
     # convert sigma cm-1-> km/s
@@ -58,6 +68,11 @@ def gvardict2pickdict(gvardict):
     dictionary with couples of _mean / _sdev keys.
 
     Use the pickdict2gvardict to return to the original dictionary.
+
+    :param gvardict: Dictionary which may contain gvar.GVar instances.
+
+    :return: A dictionary without gvars. Values with no uncertainty are
+      kept unchanged.
     """
     if not isinstance(gvardict, dict):
         raise TypeError('gvardict must be a dict instance')
@@ -79,7 +94,13 @@ def gvardict2pickdict(gvardict):
     return idict
 
 def pickdict2gvardict(pickdict):
-    """Invert gvardict2pickdict."""
+    """Invert gvardict2pickdict.
+
+    :param pickdict: Dictionary returned by gvardict2pickdict.
+
+    :return: A dictionary in which each couple of _mean / _sdev keys is
+      replaced by one gvar.GVar.
+    """
     if not isinstance(pickdict, dict):
         raise TypeError('pickdict must be a dict instance')
     pickdict = copy.copy(pickdict)
@@ -100,6 +121,13 @@ def pickdict2gvardict(pickdict):
     return idict
 
 def paramslist2pick(paramslist):
+    """Convert a list of dictionaries containing gvars into a pickable list.
+
+    :param paramslist: List of dictionaries.
+
+    :return: List of dictionaries, see
+      :py:func:`~orb.utils.fit.gvardict2pickdict`.
+    """
     orb.utils.validate.is_iterable(paramslist, object_name='paramslist')
     pick = list()
     for idict in paramslist:
@@ -107,6 +135,13 @@ def paramslist2pick(paramslist):
     return pick
 
 def pick2paramslist(picklist):
+    """Invert paramslist2pick.
+
+    :param picklist: List of dictionaries returned by paramslist2pick.
+
+    :return: List of dictionaries, see
+      :py:func:`~orb.utils.fit.pickdict2gvardict`.
+    """
     orb.utils.validate.is_iterable(picklist, object_name='picklist')
     paramslist = list()
     for idict in picklist:
@@ -115,6 +150,22 @@ def pick2paramslist(picklist):
 
 
 def get_comb(lines_cm1, vel, axis, oversampling_ratio):
+    """Return a comb: the sum of the sinc line shapes of a set of lines
+    shifted by the same velocity. Each line has a flux of 1.
+
+    :param lines_cm1: Rest wavenumbers of the lines in cm-1.
+
+    :param vel: Velocity in km/s.
+
+    :param axis: Axis of the spectrum in cm-1.
+
+    :param oversampling_ratio: Ratio of the total number of steps of the
+      interferogram over the number of steps on its longest side (2 for a
+      symmetric interferogram).
+
+    :return: A tuple (comb divided by the number of lines, array with one
+      spectrum by line).
+    """
     axis_step = axis[1] - axis[0]
     lines_cm1 = np.copy(lines_cm1)
     fwhm_pix = orb.utils.spectrum.compute_line_fwhm_pix(oversampling_ratio=oversampling_ratio)
@@ -132,6 +183,21 @@ def get_comb(lines_cm1, vel, axis, oversampling_ratio):
     return comb / len(lines_pix), np.array(combl)
 
 def prepare_combs(lines_cm1, axis, vel_range, oversampling_ratio, precision):
+    """Compute the combs over a range of velocities.
+
+    :param lines_cm1: Rest wavenumbers of the lines in cm-1.
+
+    :param axis: Axis of the spectrum in cm-1.
+
+    :param vel_range: A tuple (vel_min, vel_max) in km/s.
+
+    :param oversampling_ratio: See :py:func:`~orb.utils.fit.get_comb`.
+
+    :param precision: Number of velocities by channel. Must be >= 1.
+
+    :return: A tuple (list of combs, velocities), see
+      :py:func:`~orb.utils.fit.get_comb`.
+    """
     assert precision >= 1, 'precision must be >= 1'
     axis_step_vel = orb.utils.spectrum.compute_radial_velocity(
         np.min(lines_cm1) - axis[1] + axis[0], np.min(lines_cm1), wavenumber=True, relativistic=False)
@@ -150,15 +216,57 @@ def estimate_velocity_prepared(spectrum, vels, combs, precision, filter_range_pi
     with a dedicated function such as
     fft.Spectrum.prepare_velocity_estimate.
 
-    :param threshold: Detection threshold as a factor of the std
-       of the calculated score.
+    The spectrum is correlated with a comb of lines for each tested
+    velocity, which gives a score. The highest peak of the score above the
+    threshold is the velocity of the first component. The component is then
+    subtracted from the spectrum and the next one is searched for.
 
-    :param clean: Clean the velocities from unresolved components.
+    :param spectrum: Spectrum (only its real part is used).
+
+    :param vels: Tested velocities in km/s.
+
+    :param combs: List of combs, one by velocity, see
+      :py:func:`~orb.utils.fit.prepare_combs`.
+
+    :param precision: Number of tested velocities by channel. The width
+      of a peak of the score must be at least precision/2.
+
+    :param filter_range_pix: A tuple (min, max) in channels. Only this
+      range is considered.
+
+    :param max_comps: Maximum number of components to detect.
+
+    :param lines_cm1: Rest wavenumbers of the lines in cm-1.
+
+    :param axis: Axis of the spectrum in cm-1.
+
+    :param oversampling_ratio: See :py:func:`~orb.utils.fit.get_comb`.
+
+    :param threshold: (Optional) Detection threshold as a factor of the
+      std of the calculated score. It is multiplied by 2 if prod is True
+      (default 2.5).
+
+    :param return_score: (Optional) If True, the scores of the detected
+      components are also returned (default False).
+
+    :param prod: (Optional) If True, the score is the geometric mean of
+      the scores of the lines: a velocity is favored if all the lines are
+      present. If False the score is their mean (default True).
+
+    :param clean: (Optional) Clean the velocities from unresolved
+      components: when two components are closer than the FWHM only the
+      one with the highest score is kept (default False).
+
+    :return: A list of velocities of length max_comps, or a tuple
+      (velocities, scores) if return_score is True. Components which are
+      not detected are set to nan.
     """
 
     fwhm_pix = orb.utils.spectrum.compute_line_fwhm_pix(
         oversampling_ratio=oversampling_ratio)
 
+    # model of a component: the amplitude of each line is the value of the
+    # spectrum at the center of the line
     def get_component(_spec, vel, lines_cm1, axis):
         axis_step = axis[1] - axis[0]
         lines = np.copy(lines_cm1)
@@ -248,6 +356,7 @@ def estimate_velocity_prepared(spectrum, vels, combs, precision, filter_range_pi
 
         estimated_vels = np.array(estimated_vels)
         scores = np.array(scores)
+        # components are checked from the last detected to the first one
         for ii in range(len(estimated_vels))[::-1]:
             icheck = np.abs(estimated_vels - estimated_vels[ii])
             icheck[ii] = np.nan
@@ -269,6 +378,30 @@ def estimate_velocity_prepared(spectrum, vels, combs, precision, filter_range_pi
     return estimated_vels
 
 def estimate_flux(spectrum, axis, lines_cm1, vel, filter_range_pix, oversampling_ratio, return_amp=False):
+    """Provide a fast estimate of the flux of emission lines of known
+    velocity. The amplitude is the maximum of the spectrum around each line
+    (+/- 3 FWHM) once the median of the spectrum is subtracted.
+
+    :param spectrum: Spectrum (only its real part is used).
+
+    :param axis: Axis of the spectrum in cm-1.
+
+    :param lines_cm1: Rest wavenumbers of the lines in cm-1.
+
+    :param vel: Velocity in km/s.
+
+    :param filter_range_pix: A tuple (min, max) in channels. Only this
+      range is considered.
+
+    :param oversampling_ratio: See :py:func:`~orb.utils.fit.get_comb`.
+
+    :param return_amp: (Optional) If True, the amplitudes are returned
+      instead of the fluxes (default False).
+
+    :return: A list with one value by line: flux of a sinc in the unit of
+      the spectrum multiplied by a number of channels, or amplitude. Nan if
+      the velocity is nan.
+    """
     spectrum = np.copy(spectrum)
     axis_step = axis[1] - axis[0]
     lines_cm1 = np.copy(lines_cm1)
@@ -298,13 +431,14 @@ def estimate_flux(spectrum, axis, lines_cm1, vel, filter_range_pix, oversampling
     return fluxes
 
 def BIC(residual, k):
-    """
-    Bayesian Information Criterion
+    """Bayesian Information Criterion
     https://en.wikipedia.org/wiki/Bayesian_information_criterion
-    
+
     :param residual: Fit residual (as a vector)
-    
+
     :param k: Number of free parameters of the model
+
+    :return: BIC value. When models are compared, the lowest is the best.
     """
     n = residual.size    
     return n * np.log(np.sum(residual**2)/n) + k * np.log(n)

@@ -3,6 +3,10 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: image.py
 
+"""Plotting functions based on matplotlib: images, distributions, spectra
+and interferograms.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -61,6 +65,10 @@ def imshow(data, figsize=(7,7), perc=99, cmap='viridis', wcs=None, alpha=1, ncol
     :param vmax: max value used to scale the colorbar. If set the
       perc parameter is not used.
 
+    :param autofit: (Optional) If True the limits of the plot are
+      adjusted to the region which contains valid (non NaN) data (default
+      False).
+
     :param fig: You can pass an instance of matplotlib.Figure instead
       of creating a new one. Note that figsize will not be used in
       this case.
@@ -68,6 +76,7 @@ def imshow(data, figsize=(7,7), perc=99, cmap='viridis', wcs=None, alpha=1, ncol
     :param interpolation: Interpolation method (same as pyplot.figure
       parameter)
 
+    :param kwargs: Other keyword arguments of pyplot.imshow
     """
     if isinstance(data, str):
         data = orb.utils.io.read_fits(data)
@@ -121,6 +130,23 @@ def imshow(data, figsize=(7,7), perc=99, cmap='viridis', wcs=None, alpha=1, ncol
         plt.ylim(ymin, ymax)
 
 def moments(a, plot=True, median=True, **kwargs):
+    """Compute the mean and the standard deviation of a distribution and plot
+    its histogram.
+
+    :param a: Distribution of values (1d array)
+
+    :param plot: (Optional) If True the histogram is plotted with the mean
+      and the 1-sigma limits (default True).
+
+    :param median: (Optional) If True the mean is estimated with
+      :py:func:`orb.utils.stats.unbiased_mean`, which is robust to
+      outliers. If False the classic mean is used (default True).
+
+    :param kwargs: Keyword arguments of pyplot.hist
+
+    :return: A tuple (mean, std). The standard deviation is always the
+      robust one (:py:func:`orb.utils.stats.unbiased_std`).
+    """
     if median:
         mean = orb.utils.stats.unbiased_mean(a)
     else:
@@ -136,6 +162,27 @@ def moments(a, plot=True, median=True, **kwargs):
     return mean, std
 
 def scatter(x, y, c=None, vmin=None, vmax=None, perc=95, **kwargs):
+    """Scatter plot with a color scale based on the percentiles of the color
+    values.
+
+    :param x: X positions
+
+    :param y: Y positions
+
+    :param c: (Optional) Color, or values used to set the color of the
+      points (default None).
+
+    :param vmin: (Optional) Min value of the color scale. If None, the
+      percentile 100 - perc of c is used (default None).
+
+    :param vmax: (Optional) Max value of the color scale. If None, the
+      percentile perc of c is used (default None).
+
+    :param perc: (Optional) Percentile used to set the limits of the color
+      scale (default 95).
+
+    :param kwargs: Keyword arguments of pyplot.scatter
+    """
     if c is not None:
         if orb.utils.validate.is_iterable(c, raise_exception=False):
             if vmin is None: vmin = np.nanpercentile(c, 100-perc)
@@ -155,34 +202,44 @@ def plot_emission_lines(ax, wavelengths,
                        angle_max=85,
                        fmt="{:.1f} nm",
                        lines_in_wavenumber=False):
-    """
-    Draw multiple emission lines with automatic label collision handling
+    """Draw multiple emission lines with automatic label collision handling
     and adaptive label angle.
 
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-        Axes containing the spectrum.
-    wavelengths : array-like
-        Emission line wavelengths.
-    color : str
-        Color of lines and labels.
-    linewidth : float
-        Width of vertical lines.
-    text_pad : float
-        Base vertical offset (fraction of y-range).
-    dx_min : float
-        Minimum x separation to trigger label stacking.
-    step_pad : float
-        Extra vertical offset per collision level.
-    angle_base : float
-        Base rotation angle (degrees).
-    angle_step : float
-        Angle increment per collision level.
-    angle_max : float
-        Maximum allowed rotation angle.
-    fmt : str
-        Format string for wavelength labels.
+    :param ax: matplotlib.axes.Axes instance containing the spectrum
+
+    :param wavelengths: Position of the emission lines, in the unit of the
+      axis (nm or cm-1).
+
+    :param color: (Optional) Color of lines and labels (default 'crimson')
+
+    :param linewidth: (Optional) Width of vertical lines (default 1.)
+
+    :param text_pad: (Optional) Base vertical offset, as a fraction of the
+      y-range (default 0.05).
+
+    :param dx_min: (Optional) Minimum separation along x under which labels
+      are stacked, in the unit of the axis (default 5.).
+
+    :param step_pad: (Optional) Extra vertical offset per collision level,
+      as a fraction of the y-range (default 0.25).
+
+    :param angle_base: (Optional) Base rotation angle in degrees (default
+      40).
+
+    :param angle_step: (Optional) Angle increment per collision level in
+      degrees (default 15).
+
+    :param angle_max: (Optional) Maximum allowed rotation angle in degrees
+      (default 85).
+
+    :param fmt: (Optional) Format string for wavelength labels (default
+      "{:.1f} nm").
+
+    :param lines_in_wavenumber: (Optional) If True the positions are in
+      cm-1 and they are converted to nm for the labels (default False).
+
+    .. note:: The upper limit of the y axis is extended to make room for the
+      labels.
     """
 
     wavelengths = np.sort(np.asarray(wavelengths))
@@ -246,7 +303,12 @@ def plot_emission_lines(ax, wavelengths,
 
 
 def wavenumber_to_wavelength(sigma_cm):
-    """Convert wavenumber (cm^-1) to wavelength (nm), safely."""
+    """Convert wavenumber (cm^-1) to wavelength (nm), safely.
+
+    :param sigma_cm: Wavenumber in cm-1
+
+    :return: Wavelength in nm (infinite if the wavenumber is not strictly positive).
+    """
     sigma_cm = np.asarray(sigma_cm, dtype=float)
     lambda_nm = np.full_like(sigma_cm, np.inf)
     mask = sigma_cm > 0
@@ -254,14 +316,23 @@ def wavenumber_to_wavelength(sigma_cm):
     return lambda_nm
 
 def wavelength_to_wavenumber(lambda_nm):
-    """Convert wavelength (nm) to wavenumber (cm^-1)."""
+    """Convert wavelength (nm) to wavenumber (cm^-1).
+
+    :param lambda_nm: Wavelength in nm
+
+    :return: Wavenumber in cm-1.
+    """
     lambda_nm = np.asarray(lambda_nm, dtype=float)
     return 1e7 / lambda_nm
 
 
 def add_wavelength_axis(ax):
-    """
-    Add a secondary x-axis in wavelength (nm)
+    """Add a secondary x-axis in wavelength (nm)
+
+    :param ax: matplotlib.axes.Axes instance with an x axis in cm-1. The
+      lower limit of its x axis is forced to be strictly positive.
+
+    :return: The secondary axis. Its ticks have the position of the ticks of the main axis.
     """
 
     # --- Enforce strictly positive wavenumber domain ---
@@ -311,7 +382,46 @@ def plot_spectrum(
         fit_lw=1.5,
         fit_alpha=0.7,
         title='Spectrum', **kwargs):
+    """Plot a spectrum, with optional emission lines, fitted spectrum and
+    zoom panels around each line.
 
+    :param spec: Spectrum to plot (:py:class:`orb.fft.Spectrum`
+      instance). The absolute value of the data is plotted.
+
+    :param lines: (Optional) Position of the emission lines to show, in the
+      unit of the axis of the spectrum (default None).
+
+    :param visible_range: (Optional) If True, the plot is limited to 300-800
+      nm. Can also be a tuple (min, max) in cm-1. If False the whole axis is
+      shown (default False).
+
+    :param ylabel: (Optional) Label of the y axis (default 'Flux (arb. unit)')
+
+    :param lines_color: (Optional) Color of the emission lines (default
+      'gray')
+
+    :param zoom_on_lines: (Optional) If True and if lines are given, one
+      panel is added for each line (default False).
+
+    :param zoom_range: (Optional) Full width of the zoom panels, in cm-1 or
+      nm depending on the axis of the spectrum (default 1000).
+
+    :param fitted_spectrum: (Optional) Fitted spectrum to overplot. Must
+      have the same axis as spec (default None).
+
+    :param fit_color: (Optional) Color of the fitted spectrum (default
+      'crimson')
+
+    :param fit_lw: (Optional) Line width of the fitted spectrum (default 1.5)
+
+    :param fit_alpha: (Optional) Opacity of the fitted spectrum (default 0.7)
+
+    :param title: (Optional) Title of the plot (default 'Spectrum')
+
+    :param kwargs: Keyword arguments of pyplot.plot used for the spectrum
+    """
+
+    # # limits in nm. A range given by the user is in cm-1.
     if isinstance(visible_range, bool):
         visible_range_nm = 300, 800
     elif len(visible_range) == 2:
@@ -423,8 +533,22 @@ def plot_interferogram(
         title='Interferogram',
         figsize=(12,4), **kwargs):
     """Plot an interferogram with optional zoom on a specific step range.
+
+    :param interf: Interferogram to plot
+      (:py:class:`orb.fft.Interferogram` instance). A second axis gives the
+      optical path difference in nm.
+    :param ylabel: (Optional) Label of the y axis (default "Intensity (arb.
+      unit)")
+    :param zoom: (Optional) If True a second panel shows the steps of
+      zoom_range (default False).
+    :param zoom_range: (Optional) Tuple (first step, last step) of the
+      second panel (default (0, 300)).
+    :param title: (Optional) Title of the plot (default 'Interferogram')
+    :param figsize: (Optional) Size of the figure (default (12,4))
+    :param kwargs: Keyword arguments of pyplot.plot
     """
 
+    # # the zero of the optical path difference is at the ZPD
     zpd_index = interf.params.zpd_index
     opd_per_step = interf.params.step
     steps = range(len(interf.data))

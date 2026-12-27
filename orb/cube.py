@@ -55,8 +55,17 @@ import h5py
 
 
 class MockArray(object):
+    """Fake array which has the shape, ndim and dtype of the data of an HDF5
+    cube but which does not load it. It is used to initialize the parent
+    class of the cubes, for which the data is read on demand.
+    """
 
     def __init__(self, path=None):
+        """Init the array.
+
+        :param path: (Optional) Path to an HDF5 cube. If None, the attributes
+          shape, ndim and dtype must be set by the user (default None).
+        """
 
         if path is None: return
         
@@ -75,6 +84,10 @@ class MockArray(object):
             self.dtype = f['data'].dtype
                 
     def __getitem__(self, key):
+        """Raise an exception: there is no data in a MockArray.
+
+        :param key: Any index
+        """
         raise Exception('you are using a MockArray :)')
 
 #################################################
@@ -104,6 +117,12 @@ class HDFCube(orb.core.WCSData):
         :param instrument: (Optional) instrument name ('sitelle' or
           'spiomm'). If it cannot be read from the file itself (in
           attributes) it must be set.
+
+        :param config: (Optional) Configuration dictionary used to update the
+          instrument configuration (default None).
+
+        :param data_prefix: (Optional) Prefix of the created files (default
+          './').
 
         :param kwargs: (Optional) :py:class:`~orb.orb.core.Data` kwargs.
         """
@@ -182,7 +201,13 @@ class HDFCube(orb.core.WCSData):
 
 
     def __getitem__(self, key):
-        """Implement getitem special method"""
+        """Implement getitem special method
+
+        :param key: Any index or slice accepted by an h5py dataset.
+
+        :return: A numpy.ndarray without the axes of length one. The mask, if
+          any, is applied and the data is returned in double precision.
+        """
         if self.is_level1():
             if self.has_dataset('mask'):
                 logging.warning('mask is not handled for old cubes format')
@@ -265,8 +290,8 @@ class HDFCube(orb.core.WCSData):
 
         * level 3: new hdf5 architecture, complex output, unit in
           counts, data can be calibrated via flambda parameter :
-          spectrum *= cube.params.flambda / cube.dimz /
-          cube.exposure_time, deep frame is the sum of the
+          ``spectrum *= cube.params.flambda / cube.dimz /
+          cube.exposure_time``, deep frame is the sum of the
           interferogram cube
 
         * level 2.5: CFHT version, similar to level3 but calibrated
@@ -303,6 +328,9 @@ class HDFCube(orb.core.WCSData):
                     
     
     def copy(self):
+        """Not implemented: a cube cannot be copied. See
+        :py:meth:`~orb.cube.HDFCube.writeto` to copy it on disk.
+        """
         raise NotImplementedError('HDFCube instance cannot be copied')
     
     def open_hdf5(self, mode='r'):
@@ -417,7 +445,12 @@ class HDFCube(orb.core.WCSData):
         return np.array(out)
         
     def has_dataset(self, path):
-        """Check if a dataset is present"""
+        """Check if a dataset is present
+
+        :param path: Path to the dataset in the HDF5 file
+
+        :return: True if the dataset exists
+        """
         with self.open_hdf5() as f: 
             if path not in f: return False
             else: return True
@@ -446,6 +479,10 @@ class HDFCube(orb.core.WCSData):
 
     def get_dataset_attrs(self, path):
         """Return the attributes attached to a dataset
+
+        :param path: Path to the dataset in the HDF5 file
+
+        :return: A dictionary
         """
         with self.open_hdf5('r') as f:
             if path not in f:
@@ -471,6 +508,8 @@ class HDFCube(orb.core.WCSData):
         axes.
 
         :param cube_test: Cube to check
+
+        :return: True if both cubes have the same size
         """
         
         if ((cube_test.dimx == self.dimx) and (cube_test.dimy == self.dimy)):
@@ -491,6 +530,11 @@ class HDFCube(orb.core.WCSData):
 
     def get_binned_cube(self, binning):
         """Return the binned version of the cube
+
+        :param binning: Binning factor along x and y axes. Must be an integer
+          >= 2.
+
+        :return: A numpy.ndarray. The whole binned cube is loaded in memory.
         """
         binning = int(binning)
         if binning < 2:
@@ -548,6 +592,9 @@ class HDFCube(orb.core.WCSData):
 
     def get_gain(self):
         """Return camera gain value
+
+        .. note:: For the merged data (camera parameter set to 0) the gain
+          of the camera 1 is returned.
         """
         if self.params.camera == 0:
             gain = (self.config['CAM1_GAIN'] + self.config['CAM1_GAIN']) / 2
@@ -571,7 +618,7 @@ class HDFCube(orb.core.WCSData):
         :param recompute: (Optional) Force deep frame computation
           even if it is already present in the cube (default False).
 
-        ... warning:: deep frame computation should only be done on an
+        .. warning:: deep frame computation should only be done on an
           interferogram cube. Deep frame computed on a spectral cube
           is *much* more noisy by definition.
         
@@ -651,6 +698,11 @@ class HDFCube(orb.core.WCSData):
     
     def compute_sum_image(self, step_size=100):
         """compute the sum along z axis
+
+        :param step_size: (Optional) Number of frames loaded at the same time
+          (default 100).
+
+        :return: A numpy.ndarray. Nans are ignored.
         """
         sum_im = None
         progress = orb.core.ProgressBar(self.dimz)
@@ -722,6 +774,7 @@ class HDFCube(orb.core.WCSData):
 
                 # write datasets
                 for ikey in f:
+                    # the other datasets of the old formats contain the data itself
                     if is_exportable(ikey):
                         logging.info('adding {}'.format(ikey))
                         ikeyval = f[ikey]
@@ -751,11 +804,14 @@ class HDFCube(orb.core.WCSData):
 
         WCS and most datasets will be croped also to try to keep a valid cube
 
+        :param path: Path to the output HDF5 file. An existing file is
+          overwritten.
+
         :param cx: X center position
 
-        :param xy: Y center position
+        :param cy: Y center position
 
-        :param size: Size of the cropped rectangle. A tuple (sz,
+        :param size: Size of the cropped rectangle. A tuple (sx,
           sy). Can be single int in which case the cropped data is a
           box.
 
@@ -817,7 +873,11 @@ class HDFCube(orb.core.WCSData):
             self.get_dataset('frame_header_{}'.format(index)))
     
     def get_calibration_laser_map(self, checkattr=True):
-        """Return calibration laser map"""
+        """Return calibration laser map
+
+        :param checkattr: (Optional) If True and if the map has already been
+          loaded, a copy of the loaded map is returned (default True).
+        """
         if checkattr:
             try:
                 return np.copy(self.calibration_laser_map)
@@ -839,6 +899,7 @@ class HDFCube(orb.core.WCSData):
                 xmin, xmax, ymin, ymax = self.params.cropped_bbox
                 self.calibration_laser_map = self.calibration_laser_map[xmin:xmax, ymin:ymax]
 
+        # the map may have been computed with another binning
         if (self.calibration_laser_map.shape[0] != self.dimx):
             self.calibration_laser_map = orb.utils.image.interpolate_map(
                 self.calibration_laser_map, self.dimx, self.dimy)
@@ -888,16 +949,20 @@ class HDFCube(orb.core.WCSData):
     def get_master_frame(self, combine=None, reject=None):
 
         """Combine frames along z to create a master frame.
-        
+
         :param reject: (Optional) Rejection operation for master
           frames creation. Can be 'sigclip', 'minmax', 'avsigclip' or
           None (default 'avsigclip'). See
           :py:meth:`orb.utils.image.create_master_frame`.
-        
+
         :param combine: (Optional) Combining operation for master
           frames creation. Can be 'average' or 'median' (default
           'average'). See
           :py:meth:`orb.utils.image.create_master_frame`.
+
+        :return: A numpy.ndarray
+
+        .. note:: An exception is raised if there are more than 100 frames.
         """
 
         if self.dimz > 100:
@@ -920,7 +985,14 @@ class HDFCube(orb.core.WCSData):
 
 
     def get_axis(self, x, y):
-        """Return the axis at x, y"""
+        """Return the axis at x, y
+
+        :param x: X position
+        :param y: Y position
+
+        .. note:: Always None for a generic cube. Reimplemented by the spectral
+          cubes.
+        """
         return None
 
     def get_zvector_from_region(self, region, median=False):
@@ -1016,6 +1088,10 @@ class HDFCube(orb.core.WCSData):
         return self.params.airmass
 
     def get_detection_frame(self):
+        """Return the frame used to detect stars, an orb.image.Image
+        instance. It is the deep frame if there is one, else the median of the
+        first frames (their number is DETECT_STACK in the configuration file).
+        """
         if self.has_dataset('deep_frame') or hasattr(self, 'deep_frame'):
             logging.info('detecting stars using the deep frame')
             df = self.get_deep_frame().data
@@ -1031,10 +1107,17 @@ class HDFCube(orb.core.WCSData):
         """Detect valid stars in the image
 
         :param kwargs: orb.image.Image.detect_stars kwargs.
+
+        :return: See :py:meth:`orb.image.Image.detect_stars`.
         """
         return self.get_detection_frame().detect_stars(**kwargs)
 
     def detect_fwhm(self, star_list):
+        """Return the mean FWHM of the stars in the detection frame.
+
+        :param star_list: Path to a list of stars or list of stars. See
+          :py:meth:`orb.image.Image.detect_fwhm`.
+        """
         return self.get_detection_frame().detect_fwhm(star_list)
 
 
@@ -1046,6 +1129,8 @@ class HDFCube(orb.core.WCSData):
         :param index: frame index
 
         :param kwargs: orb.image.Image.fit_stars kwargs.
+
+        :return: See :py:meth:`orb.image.Image.fit_stars`.
         """
         im = orb.image.Image(self[:,:,index], params=self.params)
         return im.fit_stars(star_list, **kwargs)
@@ -1063,13 +1148,15 @@ class HDFCube(orb.core.WCSData):
         option to True.
 
         .. note:: 2 fitting modes are possible::
-        
+
             * Individual fit mode [multi_fit=False]
             * Multi fit mode [multi_fit=True]
 
             see :meth:`astrometry.utils.fit_stars_in_frame` for more
             information.
-    
+
+        :param star_list: Path to a list of stars or list of stars.
+
         :param path: (Optional) path where the results are saved to.
 
         :param correct_alignment: (Optional) If True, the initial star
@@ -1089,6 +1176,8 @@ class HDFCube(orb.core.WCSData):
         :param kwargs: (Optional) orb.utils.astrometry.fit_stars_in_frame
           kwargs.
 
+        :return: A list with the fit results of each frame (pandas.DataFrame
+          instances, see :py:meth:`orb.image.Image.fit_stars`).
         """
         def _fit_stars_in_frame(frame, star_list, fwhm_pix, params, kwargs):
 
@@ -1138,6 +1227,8 @@ class HDFCube(orb.core.WCSData):
         progress = orb.core.ProgressBar(int(self.dimz))
         x_corr = 0.
         y_corr = 0.
+        # frames are fitted by batch of ncpus frames: the correction of the
+        # alignment and the FWHM guess are updated after each batch
         for ik in range(0, self.dimz, ncpus):
             # no more jobs than frames to compute
             if (ik + ncpus >= self.dimz):
@@ -1238,6 +1329,11 @@ class HDFCube(orb.core.WCSData):
 
         Slow but useful when alignment between frames is very bad.
 
+        :param star_number: (Optional) Number of stars to detect in the first
+          frame (default 60).
+        :param searched_size: (Optional) Half size of the box in which the
+          displacement is searched, in pixels (default 80).
+
         :return: dx, dy vectors
         """
         star_list_init, fwhm = orb.image.Image(
@@ -1274,6 +1370,9 @@ class HDFCube(orb.core.WCSData):
             fitted to assume a good enough calculated disalignment
             (default 0.2).
 
+        :param alignment_vectors: (Optional) Guess on the vectors: a tuple (dx,
+          dy) with one value by frame (default None).
+
         :param path: If not None, fit results are written to this path
 
         :return: alignment_vector_x, alignment_vector_y, alignment_error
@@ -1298,6 +1397,11 @@ class HDFCube(orb.core.WCSData):
 #### CLASS RWHDFCube ############################
 #################################################
 class RWHDFCube(HDFCube):
+    """Readable and writable HDF5 cube.
+
+    .. note:: Data and parameters are written on disk as soon as they are
+      set. The cubes of level 1 (old format) are not writable.
+    """
     
     def __init__(self, path, shape=None, instrument=None, reset=False, dtype=np.float32, **kwargs):
         """:param path: Path to an HDF5 cube
@@ -1306,11 +1410,15 @@ class RWHDFCube(HDFCube):
           None to create an empty file. It the file already exists,
           shape must be set to None.
 
+        :param instrument: (Optional) Instrument name (default None).
+
         :param reset: (Optional) If True and if a file already exists,
           it is deleted before being created again.
 
-        :param kwargs: (Optional) :py:class:`~orb.core.HDFCube` kwargs.
+        :param dtype: (Optional) Type of the data, used only when the file is
+          created (default np.float32).
 
+        :param kwargs: (Optional) :py:class:`~orb.core.HDFCube` kwargs.
         """
         # reset
         if reset:
@@ -1348,7 +1456,13 @@ class RWHDFCube(HDFCube):
             self.set_params(self.params)
 
     def __setitem__(self, key, value):
-        """Implement setitem special method"""        
+        """Implement setitem special method
+
+        :param key: Any index or slice accepted by an h5py dataset.
+        :param value: Value or array of values. Data is written in single
+          precision, and converted to the type of the cube (the imaginary part
+          is lost if the cube is not complex).
+        """
         # decrease representation in case of complex or floats to
         # minimize data size
         if not isinstance(value, np.ndarray):
@@ -1478,6 +1592,9 @@ class RWHDFCube(HDFCube):
 
     def set_phase_maps(self, phase_maps):
         """Set phase maps from a PhaseMaps instance
+
+        :param phase_maps: An :py:class:`orb.fft.PhaseMaps` instance. Its
+          order, step and filter must be the same as those of the cube.
         """
         check_params = ['order', 'step', 'filter_name']
 
@@ -1625,9 +1742,13 @@ class Cube(HDFCube):
     def __init__(self, path, params=None, instrument=None, **kwargs):
         """Initialize Cube class.
 
-        :param data: Path to an HDF5 Cube
+        :param path: Path to an HDF5 Cube
 
-        :param params: (Optional) Path to a dict.
+        :param params: (Optional) A dictionary of parameters (default
+          None).
+
+        :param instrument: (Optional) Instrument name. If None, it is read in
+          the file (default None).
 
         :param kwargs: Cube kwargs + other parameters not supplied in
           params (else overwrite parameters set in params)
@@ -1711,6 +1832,20 @@ class Cube(HDFCube):
         :param filter_function: Must be an orb.core.Cm1Vector1d
           instance or the name of a filter registered in orb/data/
 
+        :param split: (Optional) Approximate number of channels loaded at
+          the same time. If 0, the whole range is loaded (default 100).
+
+        :param mean: (Optional) If True, the result is divided by the sum
+          of the filter (mean under the filter). If False, the sum is
+          returned (default True).
+
+        :param square_filter: (Optional) If True, the channels in the
+          passband are not weighted by the filter transmission (default
+          False).
+
+        :return: A complex image which has the size of the cube. It is
+          null outside the ROI.
+
         :param xmin: (Optional) lower boundary of the ROI along x axis (default
           None, i.e. min)
 
@@ -1730,6 +1865,7 @@ class Cube(HDFCube):
             raise TypeError('filter function must be an orb.core.Vector1d instance or the name of a registered filter: {}'.format(self.filters))
 
 
+        # the passband is defined by a transmission higher than 5%
         start = np.argmax(filter_function.data > 0.05)
         end = np.argmin(filter_function.data[start:] > 0.05) + start
         
@@ -1805,7 +1941,17 @@ class InterferogramCube(Cube):
     def get_interferogram(self, x, y, r=0, median=False):
         """Return an orb.fft.Interferogram instance.
 
-        See Cube.get_zvector for the parameters. 
+        See Cube.get_zvector for the parameters.
+
+        :param x: X position
+        :param y: Y position
+        :param r: (Optional) If r > 0, the interferograms in the circle of
+          radius r are integrated (default 0).
+        :param median: (Optional) Not used (default False).
+
+        .. note:: The uncertainty is constant along the interferogram: photon
+          noise computed from the total number of counts in the deep frame. The
+          read-out noise is not considered.
         """
         vector, region = Cube.get_zvector(self, x, y, r=r, return_region=True)
         vector.params['source_counts'] = np.nansum(self.get_deep_frame().data[region])
@@ -1819,6 +1965,11 @@ class InterferogramCube(Cube):
 
     def get_phase(self, x, y):
         """If phase maps are set, return the phase at x, y
+
+        :param x: X position
+        :param y: Y position
+
+        :return: An orb.fft.Phase instance or None if there is no phase map.
         """
         pm = self.get_phase_maps()
         if pm is None: return None 
@@ -1829,7 +1980,12 @@ class InterferogramCube(Cube):
 
         phase_maps must be set to get a reliable spectrum
 
-        See Cube.get_zvector for the parameters.        
+        See Cube.get_zvector for the parameters.
+
+        :param x: X position
+        :param y: Y position
+        :param r: (Optional) If r > 0, the interferograms in the circle of
+          radius r are integrated (default 0).
         """
         interf = self.get_interferogram(x, y, r=r)
         spectrum = interf.get_spectrum()
@@ -1982,10 +2138,14 @@ class FDCube(orb.core.Tools):
 
     def __getitem__(self, key):
         """Implement the evaluation of self[key].
-        
+
         .. note:: To make this function silent just set
           Cube()._silent_load to True.
-        """        
+
+        :param key: Tuple of 3 indexes or slices.
+
+        :return: A numpy.ndarray without the axes of length one.
+        """
         # produce default values for slices
         x_slice = self._get_default_slice(key[0], self.dimx)
         y_slice = self._get_default_slice(key[1], self.dimy)
@@ -2237,7 +2397,11 @@ class SpectralCube(Cube):
 
     """
     def __init__(self, *args, **kwargs):
-        """Init class"""
+        """Init class
+
+        :param args: Args of :py:class:`~orb.cube.Cube`.
+        :param kwargs: Kwargs of :py:class:`~orb.cube.Cube`.
+        """
         super().__init__(*args, **kwargs)
 
         self.reset_params()
@@ -2260,7 +2424,13 @@ class SpectralCube(Cube):
 
     def get_filter_range_pix(self, xy=None, border_ratio=0.):
         """Return the range of the filter in channel index as a tuple
-        (min, max)"""
+        (min, max)
+
+        :param xy: (Optional) Position (x, y) of the pixel. If None, the center
+          of the cube is used, which is possible only if the cube is calibrated
+          in wavenumber (default None).
+        :param border_ratio: (Optional) Not used (default 0).
+        """
         if xy is None:
             if not self.has_wavenumber_calibration():
                 raise Exception('if the spectral cube is not calibrated, xy must be provided')
@@ -2269,6 +2439,15 @@ class SpectralCube(Cube):
             self.get_axis(int(xy[0]), int(xy[1])).data, self.get_filter_range())
 
     def get_deep_frame(self, recompute=False, compute=False):
+        """Return the deep frame, an orb.image.Image instance. If there is no deep
+        frame a map of zeros is returned with a warning.
+
+        :param recompute: (Optional) If True, the deep frame is computed again
+          from the data (default False).
+
+        :param compute: (Optional) If True, the deep frame is computed if it is
+          not in the cube (default False).
+        """
         try:
             return Cube.get_deep_frame(self, recompute=recompute, compute=compute)
         except orb.utils.err.DeepFrameError:
@@ -2278,6 +2457,11 @@ class SpectralCube(Cube):
     
     def get_axis(self, x, y):
         """Return the spectral axis at x, y
+
+        :param x: X position
+        :param y: Y position
+
+        :return: An orb.core.Axis instance in cm-1.
         """
         orb.utils.validate.index(x, 0, int(self.dimx), clip=False)
         orb.utils.validate.index(y, 0, int(self.dimy), clip=False)
@@ -2747,6 +2931,10 @@ class SpectralCube(Cube):
             logging.warning('internal data should be already calibrated in erg/cm2/s/A. Setting a new flambda will not change the data.')
         
     def compute_modulation_ratio(self):
+        """Return the map of the ratio of the spectral cube integrated along the
+        spectral axis over the deep frame, i.e. an estimate of the modulation
+        efficiency. Null pixels are set to nan.
+        """
         deep_spectral = self.compute_sum_image()
         deep_interf = self.get_deep_frame().data
         mod = np.abs(deep_spectral).real / deep_interf

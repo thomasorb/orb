@@ -3,6 +3,8 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: sim.py
 
+"""Simulation of interferograms, spectra and observations."""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -48,6 +50,14 @@ class SkyModel(object):
     """
     
     def __init__(self, airmass=1, instrument='sitelle'):
+        """Load the sky data and separate the diffuse background from the emission
+        lines.
+
+        :param airmass: (Optional) Airmass, used to compute the transmission of
+          the atmosphere (default 1).
+
+        :param instrument: (Optional) Instrument name (default 'sitelle').
+        """
 
         self.airmass = float(airmass)
 
@@ -76,6 +86,8 @@ class SkyModel(object):
         self.skybg['flam'] /= 10 # erg/s/m2/A/arcsec2
         self.skybg['flam'] /= 1e4 # erg/s/cm2/A/arcsec2
 
+        # the diffuse background is a smooth function fitted on the minimum of the
+        # spectrum in bins of 31 channels
         y = self.skybg['flam'].values
         x = self.skybg.nm.values
         BIN = 31
@@ -97,6 +109,13 @@ class SkyModel(object):
             1e7/atm_ext_cm1.axis.data[::-1], atm_ext_cm1.data[::-1], k=3, s=0, ext=3)
 
     def get_spectrum(self, cm1_axis):
+        """Return the spectrum of the sky received by one unbinned pixel, in
+        erg/cm2/s/A.
+
+        :param cm1_axis: Regular axis in cm-1 (numpy.ndarray)
+
+        :return: An orb.core.Vector1d instance
+        """
 
         assert np.all(np.isclose(np.diff(cm1_axis), np.diff(cm1_axis)[0]), 0), 'cm1_axis must be evenly spaced'
         sky_spectrum = np.zeros_like(cm1_axis)
@@ -132,10 +151,27 @@ class SkyModel(object):
     
         
 class Base(object):
+    """Base class of the simulated spectra and interferograms. It defines the
+    observation parameters.
+    """
 
     def __init__(self, step_nb, params, instrument='sitelle', **kwargs):
-        """
-        :param params: Can be a parameters dict or the name of a filter.
+        """Init the observation parameters.
+
+        :param step_nb: Number of steps
+
+        :param params: Can be an orb.core.Params instance or the name of a
+          filter. If it is an orb.core.Params instance, it must contain at
+          least step and order, and it is modified.
+
+        :param instrument: (Optional) Instrument name (default 'sitelle').
+
+        :param kwargs: Parameters which replace the default ones.
+
+        .. note:: By default the ZPD is at 1/5 of the interferogram and the
+          incident angle is taken at the center of the field. Use kwargs to
+          change them (zpd_index, calib_coeff): the values in params are not
+          used.
         """
         self.tools = orb.core.Tools(instrument=instrument)
 
@@ -179,12 +215,35 @@ class Base(object):
         self.axis = None
 
 class Spectrum(Base):
+    """Simulate a spectrum as a sum of emission lines. The lines are computed
+    directly in the spectral domain with the models used by the fits.
+    """
 
     def __init__(self, *args, **kwargs):
+        """Init class. The parameters are the parameters of
+        :py:meth:`orb.sim.Base.__init__`.
+
+        :param args: Args of :py:class:`~orb.sim.Base`.
+
+        :param kwargs: Kwargs of :py:class:`~orb.sim.Base`.
+        """
 
         super().__init__(*args, **kwargs)
 
     def add_component(self, lines, amp, noise_std=0, vel=0, sigma=0):
+        """Add a set of emission lines which share the same velocity and the same
+        broadening.
+
+        :param lines: Line name or list of line names
+
+        :param amp: Amplitude of each line
+
+        :param noise_std: (Optional) Not used (default 0).
+
+        :param vel: (Optional) Velocity in km/s (default 0).
+
+        :param sigma: (Optional) Broadening in km/s (default 0).
+        """
     
         lines = orb.core.Lines().get_line_cm1(lines)
         amp = np.array(amp).reshape((np.size(amp)))
@@ -202,14 +261,25 @@ class Spectrum(Base):
             self.axis = np.copy(ax)
     
     def get_spectrum(self):
+        """Return the simulated spectrum as an orb.fft.Spectrum instance"""
         if self.data is None:
             raise Exception('add at least one component with add_component()')
         return orb.fft.Spectrum(self.data, axis=self.axis, params=self.params)  
 
         
 class Interferogram(Base):
+    """Simulate an interferogram as a sum of emission lines and spectra. The
+    components are computed directly in the interferogram domain.
+    """
 
     def __init__(self, *args, **kwargs):
+        """Init class. The parameters are the parameters of
+        :py:meth:`orb.sim.Base.__init__`.
+
+        :param args: Args of :py:class:`~orb.sim.Base`.
+
+        :param kwargs: Kwargs of :py:class:`~orb.sim.Base`.
+        """
 
         super().__init__(*args, **kwargs)
 
@@ -221,14 +291,23 @@ class Interferogram(Base):
         self.data = np.zeros_like(cm1_axis)
         
     def get_interferogram(self):
+        """Return the simulated interferogram as an orb.fft.Interferogram instance"""
         return orb.fft.Interferogram(np.copy(self.data), params=self.params, exposure_time=1)
 
     def add_line(self, wave, vel=0, flux=1, sigma=0, jitter=0):
-        """
-        :param wave: The name of the line or the line wavenumber in cm-1
-        :param vel: Velocity in km/s
+        """Add an emission line.
 
-        :param jitter: Std of an OPD jitter. Must be given in nm.
+        :param wave: The name of the line or the line wavenumber in cm-1
+
+        :param vel: (Optional) Velocity in km/s (default 0).
+
+        :param flux: (Optional) Flux of the line measured by a sinc fit on the
+          spectrum computed from this interferogram (default 1).
+
+        :param sigma: (Optional) Broadening in km/s (default 0).
+
+        :param jitter: (Optional) Std of an OPD jitter. Must be given in nm
+          (default 0).
         """
         if isinstance(wave, str):
             wave = orb.core.Lines().get_line_cm1(wave)
@@ -247,6 +326,8 @@ class Interferogram(Base):
         if jitter == 0:
             interf = np.cos(2 * np.pi * wave * opd_axis)
         else:
+            # each sample is the mean of the interferogram over the OPDs reached during
+            # the jitter (+/- 3 sigma), weighted by a Gaussian
             jitter_range = np.linspace(-jitter * 3, jitter * 3, RESOLV_COEFF) * 1e-7
             highres_opd_axis = np.concatenate([iopd + jitter_range for iopd in opd_axis])
             highres_interf = np.cos(2 * np.pi * wave * highres_opd_axis) 
@@ -260,6 +341,7 @@ class Interferogram(Base):
                                for sub in np.split(highres_interf, self.params.step_nb)])
             
         if sigma != 0:
+            # the broadening is a Gaussian apodization of the interferogram
             sigma_pix = orb.utils.fit.vel2sigma(sigma, wave, orb.utils.spectrum.get_cm1_axis_step(
                 self.params.step_nb, self.params.step, self.params.calib_coeff))
             fwhm_pix = orb.utils.spectrum.compute_line_fwhm_pix(oversampling_ratio=ratio)
@@ -285,6 +367,13 @@ class Interferogram(Base):
         self.data += interf
         
     def add_background(self, level=1):
+        """Add a continuum with the shape of the filter transmission.
+
+        :param level: (Optional) Maximum of the continuum (default 1).
+
+        .. note:: The filter must be known: the class must have been initialized
+          with a filter name.
+        """
         QUALITY_COEFF = 10
         
         a = self.filterfile.get_transmission(
@@ -323,11 +412,18 @@ class Interferogram(Base):
         
         
 class SourceSpectrum(orb.core.Vector1d, orb.core.Tools):
+    """Simulate the observation of a source defined by its spectrum in
+    erg/cm2/s/A.
+
+    A high resolution spectrum is built by adding components (lines or
+    spectra), then :py:meth:`~orb.sim.SourceSpectrum.get_interferogram` gives
+    the interferogram, in counts, measured by a given instrument.
+    """
 
 
     
     def __init__(self, spectrum, axis, instrument='sitelle', data_prefix="./", **kwargs):
-        """Init
+        """Init class.
 
         :param spectrum: Spectrum of the source, may be vector of
           zeros.  Must have the same size as axis. Must be calibrated
@@ -337,6 +433,19 @@ class SourceSpectrum(orb.core.Vector1d, orb.core.Tools):
           the simulated spectrum (e.g. np.linspace(10000, 25000,
           30000))
 
+        :param instrument: (Optional) Instrument name (default 'sitelle').
+
+        :param data_prefix: (Optional) Prefix of the created files (default
+          './').
+
+        :param kwargs: Kwargs of :py:class:`orb.core.Vector1d`.
+
+        .. warning:: The number of counts of the simulated interferogram is
+          proportional to the range covered by axis. The absolute flux is right
+          only if axis covers exactly the observed range, which is given by
+          ``orb.utils.spectrum.create_cm1_axis(size, step, order, corr=corr)``
+          with a large size and the step and order of the filter. The ratios
+          between the fluxes of the lines do not depend on it.
         """
         assert np.size(axis) > 0, 'axis size must be > 0'
         assert np.size(spectrum) == np.size(axis), 'axis must have same size as spectrum'
@@ -360,6 +469,16 @@ class SourceSpectrum(orb.core.Vector1d, orb.core.Tools):
         :param flux: Flux in erg/cm2/s
 
         :param sigma: Broadening in km/s
+
+        .. note:: If only one line is added with its name, vel must be given as a
+          list of one element (e.g. ``add_line('Halpha', 1e-15, vel=[0])``).
+
+        .. warning:: The width of the line in the simulated spectrum is 10 times
+          larger than sigma, and its width is at least 40 channels of the axis.
+          Its integrated flux is flux multiplied by the width of 1 cm-1 in
+          angstroms (0.43 at Halpha). Use
+          :py:meth:`~orb.sim.SourceSpectrum.add_spectrum` when the absolute flux
+          or the profile of the line matters.
         """
         if np.size(wave) == 1:
             wave = [wave,]
@@ -411,10 +530,45 @@ class SourceSpectrum(orb.core.Vector1d, orb.core.Tools):
     def get_interferogram(self, params, camera=0, theta=None, binning=1, me_factor=1., x=None,
                           bypass_flux2counts=False, noiseless=True, opd_jitter=None, wf_error=None):
 
-        """:param x: scanning vector (to simulate a non-uniform
-           scan). Must be given in step fraction. e.g. x =
-           (np.arange(params['step_nb']) - params['zpd_index']) will
-           simulate the default scanning sequence.
+        """Return the interferogram of the source, in counts.
+
+        :param params: Observation parameters. Must contain instrument,
+          filter_name, exposure_time (of one step, in s), step_nb and
+          airmass. The parameters step and order are read in the filter file. The
+          dictionary is modified.
+
+        :param camera: (Optional) Index of the camera: 1, 2 or 0 for both cameras
+          merged (default 0).
+
+        :param theta: (Optional) Incident angle in degrees. If None, the angle at
+          the center of the field is used (default None).
+
+        :param binning: (Optional) Binning. The number of counts is multiplied by
+          binning^2 (default 1).
+
+        :param me_factor: (Optional) Loss of modulation efficiency with the OPD.
+          If > 1 the modulated part of the interferogram is multiplied by a
+          Gaussian window with this apodization coefficient (default 1).
+
+        :param x: (Optional) scanning vector (to simulate a non-uniform scan).
+          Must be given in step fraction. e.g. x = (np.arange(params['step_nb']) -
+          params['zpd_index']) will simulate the default scanning sequence. If
+          None, the default sequence is used (default None).
+
+        :param bypass_flux2counts: (Optional) If True, the spectrum is considered
+          to be already in counts/s in each channel (default False).
+
+        :param noiseless: (Optional) If False, photon noise is added (default
+          True).
+
+        :param opd_jitter: (Optional) OPD jitter in nm. If None, the value of the
+          instrument configuration is used (default None).
+
+        :param wf_error: (Optional) Wavefront error ratio. If None, the value of
+          the instrument configuration is used (default None).
+
+        :return: An orb.fft.Interferogram instance. Its ZPD is at 1/4 of the
+          interferogram.
         """
         needed_params = ('instrument', 'filter_name', 'exposure_time', 'step_nb', 'airmass')
         for ipar in needed_params:
@@ -478,6 +632,8 @@ class SourceSpectrum(orb.core.Vector1d, orb.core.Tools):
         # step in the interferogram
         unmod_spectrum =spectrum.math('divide', photom.get_modulation_efficiency(opd_jitter=opd_jitter, wf_error=wf_error))
         unmod_spectrum.data[np.nonzero(np.isnan(unmod_spectrum.data))] = 0.
+        # mean level of the interferogram: total flux, including the part which is
+        # not modulated
         interf.data += np.mean(unmod_spectrum.data).astype(np.longdouble)
         interf.data = interf.data.real
         # modulation efficiency loss with OPD
@@ -502,6 +658,48 @@ class SourceSpectrum(orb.core.Vector1d, orb.core.Tools):
 # good starting point for an ETC :) ##
     
 def simulate_instrument(lines, lines_flux_erg, instrument, filter_name, total_time_on_telescope, step_nb, step=None, overhead_per_frame=6., gain=100, readout_noise=4., return_calibrated=False):
+    """Simulate the observation of emission lines and compare the result with an
+    ideal instrument.
+
+    :param lines: List of line names
+
+    :param lines_flux_erg: Array of the line fluxes in erg/cm2/s
+
+    :param instrument: Instrument name. If 'thesee' an EMCCD in space is
+      simulated (stochastic gain, no read-out noise, no overhead, folding
+      order 0). Else a CCD is simulated (photon noise and read-out noise).
+
+    :param filter_name: Name of the filter
+
+    :param total_time_on_telescope: Total time in s, overheads included
+
+    :param step_nb: Number of steps
+
+    :param step: (Optional) Step size in nm. Used only for 'thesee', for
+      which it is mandatory. For the other instruments, it is read in the
+      filter file (default None).
+
+    :param overhead_per_frame: (Optional) Dead time by frame in s. Set to 0
+      for 'thesee' (default 6).
+
+    :param gain: (Optional) Mean gain of the EMCCD. Set to 1 for the other
+      instruments (default 100).
+
+    :param readout_noise: (Optional) Read-out noise in counts. Set to 0 for
+      'thesee' (default 4).
+
+    :param return_calibrated: (Optional) If True, the spectra are calibrated
+      in erg/cm2/s/A. If False, they are in counts/s (default False).
+
+    :return: A tuple (ideal fit, simulated fit, ideal spectrum, simulated
+      spectrum, ideal interferogram, simulated interferogram).
+
+    .. note:: Only the lines are simulated: there is no background.
+
+    .. note:: With 'thesee' the folding order is 0 and the spectrum starts at 0
+      cm-1: the bandpass of the filter must be smaller than 1e7 / (2 * step)
+      cm-1, e.g. the filter TRIBAND with a step of 200 nm.
+    """
 
     ff = orb.core.FilterFile(filter_name)
     tools = orb.core.Tools(instrument=instrument)

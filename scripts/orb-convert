@@ -20,6 +20,15 @@
 ## You should have received a copy of the GNU General Public License
 ## along with ORB.  If not, see <http://www.gnu.org/licenses/>.
 
+"""
+Convert an HDF5 cube to FITS::
+
+  orb-convert cube.hdf5
+
+The FITS cube is written in the same folder (see
+:py:meth:`orb.cube.HDFCube.to_fits`).
+"""
+
 import sys, os
 
 from argparse import ArgumentParser
@@ -34,7 +43,10 @@ import orb
 ###########################################
     
 def main(args):
+    """Convert the cube.
 
+    :param args: Arguments of the command line (argparse.Namespace)
+    """
     cube = orb.cube.HDFCube(args.input_cube_path)
 
     # if args.zrange is not None:

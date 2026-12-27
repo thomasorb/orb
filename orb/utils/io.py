@@ -3,6 +3,10 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: io.py
 
+"""Input and output functions: text files, FITS and HDF5 files, votables,
+lists of stars. Data is always returned with the X axis first.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -118,6 +122,8 @@ def write_fits(fits_path, fits_data, fits_header=None,
       more information on PyFITS module and
       http://fits.gsfc.nasa.gov/ for more information on FITS
       files.
+
+    :return: Path of the written file (it can differ from fits_path if overwrite is False).
     """
     SECURED_KEYS = ['SIMPLE', 'BITPIX', 'NAXIS', 'NAXIS1',
                     'NAXIS2', 'NAXIS3', 'EXTEND', 'INHERIT',
@@ -325,12 +331,16 @@ def read_fits(fits_path, no_error=False, nan_filter=False,
       the given dtype (e.g. np.float32, default float).
 
     :param mask_path: (Optional) Path to the corresponding mask image.
-    
+
     .. note:: Please refer to
       http://www.stsci.edu/institute/software_hardware/pyfits/ for
       more information on PyFITS module. And
       http://fits.gsfc.nasa.gov/ for more information on FITS
       files.
+
+    :return: Data as a numpy.ndarray with the X axis first, a tuple (data,
+      header) if return_header is True or an HDU instance if return_hdu_only is
+      True. None if the file cannot be opened and if no_error is True.
     """
     # avoid bugs fits with no data in the first hdu
     fits_path = ((fits_path.splitlines())[0]).strip()
@@ -427,8 +437,11 @@ def read_sitelle_chip(hdu, chip_index, substract_bias=True):
 
     :param substract_bias: If True bias is automatically
       substracted by using the overscan area (default True).
-    """    
+
+    :return: Data of the chip as a 2d array
+    """
     def get_slice(key, index):
+        """Read the section of a chip or an amplifier in the header"""
         key = '{}{}'.format(key, index)
         if key not in hdu.header: raise Exception(
             'Bad SITELLE image header')
@@ -436,6 +449,7 @@ def read_sitelle_chip(hdu, chip_index, substract_bias=True):
         return get_sitelle_slice(chip_section)
 
     def get_data(key, index, frame):
+        """Return the data of a section"""
         xslice, yslice = get_slice(key, index)
         return np.copy(frame[yslice, xslice]).transpose()
 
@@ -462,6 +476,8 @@ def read_sitelle_chip(hdu, chip_index, substract_bias=True):
         xamp, yamp = get_slice('DSEC', iamp)
         amp_data = get_data('DSEC', iamp, frame)
         bias_data = get_data('BSEC', iamp, frame)
+        # # only the half of the overscan which is the farthest from the
+        # # illuminated pixels is used
         overscan_size = int(bias_data.shape[0]/2) 
         if iamp in ['A', 'C', 'E', 'G']:
             bias_data = bias_data[-overscan_size:,:]
@@ -478,10 +494,11 @@ def read_sitelle_chip(hdu, chip_index, substract_bias=True):
 
 
 def get_sitelle_slice(slice_str):
-    """
-    Strip a string containing SITELLE like slice coordinates.
+    """Strip a string containing SITELLE like slice coordinates.
 
     :param slice_str: Slice string.
+
+    :return: A tuple (slice along x, slice along y) with python conventions (the first index is 0).
     """
     if "'" in slice_str:
         slice_str = slice_str[1:-1]
@@ -572,12 +589,12 @@ def write_hdf5(file_path, data, header=None,
                silent=False, overwrite=True, max_hdu_check=True,
                compress=False):
 
-    """    
-    Write data in HDF5 format.
+    """Write data in HDF5 format.
 
     A header can be added to the data. This method is useful to
     handle an HDF5 data file like a FITS file. It implements most
     of the functionality of the method
+
     :py:meth:`core.Tools.write_fits`.
 
     .. note:: The output HDF5 file can contain mutiple data header
@@ -601,7 +618,7 @@ def write_hdf5(file_path, data, header=None,
       VALUE_2, COMMENT_2), ...]. Standard keywords like SIMPLE,
       BITPIX, NAXIS, EXTEND does not have to be passed (default
       None). It can also be a list of headers if a list of arrays
-      has been passed to the option 'data'.    
+      has been passed to the option 'data'.
 
     :param max_hdu_check: (Optional): When True, if the input data
       is a list (interpreted as a list of data unit), check if
@@ -617,12 +634,13 @@ def write_hdf5(file_path, data, header=None,
       if it exists (default True).
 
     :param compress: (Optional) If True data is compressed using
-      the SZIP library (see
-      https://www.hdfgroup.org/doc_resource/SZIP/). SZIP library
-      must be installed (default False).
-
+      the LZF filter of h5py (default False).
 
     .. note:: Please refer to http://www.h5py.org/.
+
+    :return: Path of the written file (it can differ from file_path if overwrite is False).
+
+    .. note:: float64 data is converted to float32.
     """
     MAX_HDUS = 3
 
@@ -747,6 +765,16 @@ else:
     castables += [np.float128,]
 
 def cast(a, t_str):
+    """Cast a value read in a file to its original type.
+
+    :param a: Value to cast
+
+    :param t_str: String representation of the type (e.g. "<class
+      'numpy.float64'>"). An exception is raised if the type is not in the
+      list of the handled types (castables).
+
+    :return: The cast value.
+    """
     if isinstance(t_str, bytes):
         t_str = t_str.decode()
     if 'type' in t_str: t_str = t_str.replace('type', 'class')
@@ -766,6 +794,9 @@ def dict2array(data):
     """Convert a dictionary to an array that can be written in an hdf5 file
 
     :param data: Must be a dict instance
+
+    :return: Array of shape (n, 3): key, value and type of each item as strings.
+      The values with a type which is not handled are skipped.
     """
     if not isinstance(data, dict): raise TypeError('data must be a dict')
     arr = list()
@@ -780,7 +811,10 @@ def dict2array(data):
 
 def array2dict(data):
     """Convert an array read from an hdf5 file to a dict.
+
     :param data: array of params returned by dict2array
+
+    :return: A dict instance
     """
     _dict = dict()
     for i in range(len(data)):
@@ -789,12 +823,14 @@ def array2dict(data):
 
 
 def dict2header(params):
-    """convert a dict to a pyfits.Header() instance
+    """Convert a dict to a pyfits.Header() instance.
 
     .. warning:: this is a destructive process, illegal values are
-    removed from the header.
+      removed from the header.
 
     :param params: a dict instance
+
+    :return: A pyfits.Header() instance (booleans are converted to 0 or 1).
     """
     # filter illegal header values
     cards = list()
@@ -831,6 +867,8 @@ def header_fits2hdf5(fits_header):
     """convert a pyfits.Header() instance to a header for an hdf5 file
 
     :param fits_header: Header of the FITS file
+
+    :return: Array of shape (n, 4): keyword, value, comment and type.
     """
     hdf5_header = list()
 
@@ -848,6 +886,8 @@ def header_hdf52fits(hdf5_header):
     """convert an hdf5 header to a pyfits.Header() instance.
 
     :param hdf5_header: Header of the HDF5 file
+
+    :return: A pyfits.Header() instance
     """
     fits_header = pyfits.Header()
     for i in range(hdf5_header.shape[0]):
@@ -900,6 +940,13 @@ def read_hdf5(file_path, return_header=False, dtype=float):
             return data
 
 def cast2hdf5(val):
+    """Convert a value to a type which can be written in an HDF5 file: None is
+    replaced by the string 'None' and long doubles are converted to float64.
+
+    :param val: Value to convert
+
+    :return: Converted value
+    """
     if val is None:
         return 'None'
     elif isinstance(val, np.longdouble):
@@ -913,6 +960,13 @@ def cast2hdf5(val):
     return val
 
 def get_storing_dtype(arr):
+    """Return the data type used to store an array on the disk: single
+    precision is enough for float64 and complex128 arrays.
+
+    :param arr: A numpy.ndarray instance
+
+    :return: A data type
+    """
     if not isinstance(arr, np.ndarray):
         raise TypeError('arr must be a numpy.ndarray instance')
     if arr.dtype == np.float64:
@@ -922,6 +976,13 @@ def get_storing_dtype(arr):
     else: return arr.dtype
 
 def cast_storing_dtype(arr):
+    """Convert an array to the data type used to store it on the disk (see
+    :py:func:`~get_storing_dtype`).
+
+    :param arr: A numpy.ndarray instance
+
+    :return: Converted array
+    """
     if not isinstance(arr, np.ndarray):
         raise TypeError('arr must be a numpy.ndarray instance')
     return arr.astype(get_storing_dtype(arr))
@@ -946,9 +1007,12 @@ def save_dflist(dflist, path):
                                format='table', mode='a')
         
 def load_dflist(path):
-    """Save a list of dataframes
+    """Load a list of dataframes saved with :py:func:`~save_dflist`.
 
-    :param path: path to the output file
+    :param path: path to the file
+
+    :return: A list of pandas.DataFrame (or None if the dataframe is not in
+      the file).
     """
     with open_hdf5(path, 'r') as f:
         _len = f.attrs['len']
@@ -967,13 +1031,24 @@ def read_votable(votable_file):
     """read a votable and transfer it as as pandas dataframe.
 
     taken from https://gist.github.com/icshih/52ca49eb218a2d5b660ee4a653301b2b
+
+    :param votable_file: Path to the votable
+
+    :return: A pandas.DataFrame instance
     """
     votable = astropy.io.votable.parse(votable_file)
     table = votable.get_first_table().to_table(use_names_over_ids=True)
     return table.to_pandas()
 
 def save_starlist(path, starlist):
-    """Save a star list as a two columnfile X, Y readable by ds9
+    """Save a star list as a two columns file X, Y readable by ds9.
+
+    :param path: Path to the output file
+
+    :param starlist: Array of shape (n, 2)
+
+    .. note:: The positions are written as they are: the first pixel is at 0,
+      while it is at 1 in ds9.
     """
     orb.utils.validate.is_2darray(starlist, object_name='starlist')
     if starlist.shape[1] != 2:
@@ -986,12 +1061,16 @@ def save_starlist(path, starlist):
 
         
 def open_large_fits_file(cube, export_path):
-    """Create and open a large fits file without laoding it into memory.
+    """Create and open a large fits file without loading it into memory.
 
     Useful for exporting an HDF5 SpectralCube to a FITS file.
 
     :param cube: SpectralCube instance
-    :param export_path: Path to the output FITS file
+
+    :param export_path: Path to the output FITS file (deleted if it exists)
+
+    :return: An astropy.io.fits.StreamingHDU instance. The data must then be
+      written frame by frame with its method write(), and closed with close().
     """
     # https://docs.astropy.org/en/stable/generated/examples/io/skip_create-large-fits.html
             

@@ -1,3 +1,8 @@
+
+"""Version of ORB: name of the git branch and short hash of the commit, or
+'unknown' if ORB is not run from a git repository.
+"""
+
 import os
 import logging
 

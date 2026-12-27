@@ -3,6 +3,10 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: vector.py
 
+"""Functions related to 1D vectors: smoothing, correction of the bad values,
+filtering, interpolation and unwrapping.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -34,10 +38,10 @@ def smooth(a, deg=2, kind='gaussian', keep_sides=True):
     """Smooth a given vector.
 
     :param a: Vector to smooth
-    
+
     :param deg: (Optional) Smoothing degree (or kernel
       radius) Must be an integer (default 2).
-    
+
     :param kind: Kind of smoothing function. 'median' or 'mean' are
       self-explanatory. 'gaussian' uses a gaussian function for a
       weighted average. 'gaussian_conv' and 'cos_conv' make use of
@@ -45,12 +49,19 @@ def smooth(a, deg=2, kind='gaussian', keep_sides=True):
       kernel. Convolution is much faster but less rigorous on the
       edges of the vector (default 'gaussian').
 
-    :params keep_sides: If True, the vector is seen as keeping its
+    :param keep_sides: If True, the vector is seen as keeping its
       side values above its real boudaries (If False, the values
       outside the vector are 0. and this creates an undesirable border
       effect when convolving).
+
+    :return: Smoothed vector
+
+    .. note:: 'gaussian' and 'gaussian_conv' give the same result: a convolution
+      is used in both cases. NaNs are thus only handled by the kinds 'median'
+      and 'mean'.
     """
     def cos_kernel(deg):
+        """Cosine kernel of size 2 * deg + 1"""
         x = (np.arange((deg*2)+1, dtype=float) - float(deg))/deg * math.pi
         return (np.cos(x) + 1.)/2.
 
@@ -112,19 +123,13 @@ def smooth(a, deg=2, kind='gaussian', keep_sides=True):
 
 
 def correct_vector_basic(arr):
-    """
-    Replace NaNs in a 1D array by linear interpolation.
+    """Replace NaNs in a 1D array by linear interpolation.
     Edge NaNs are filled using the nearest valid value (constant extrapolation).
 
-    Parameters
-    ----------
-    arr : array-like
-        Input 1D array.
+    :param arr: Input 1D array.
 
-    Returns
-    -------
-    out : np.ndarray
-        Array with NaNs replaced.
+    :return: Array with NaNs replaced. If all the values are NaNs, a copy of
+      the input is returned.
     """
     arr = np.asarray(arr, dtype=float)
 
@@ -159,7 +164,7 @@ def correct_vector(vector, bad_value=np.nan, deg=3,
     polynomial fit.
 
     :param vector: The vector to be corrected.
-    
+
     :param bad_value: (Optional) Bad value to correct (default np.nan)
 
     :param deg: (Optional) Spline degree or polyfit degree (default 3)
@@ -167,6 +172,12 @@ def correct_vector(vector, bad_value=np.nan, deg=3,
     :param polyfit: (Optional) If True non valid values are guessed
       using a polynomial fit to the data instead of an spline
       interpolation (default False)
+
+    :param smoothing: (Optional) If True the interpolation is computed on a
+      smoothed vector, and the borders of the corrected parts are merged
+      smoothly with the original data (default True).
+
+    :return: Corrected vector
     """
   
     n = np.size(vector)
@@ -212,11 +223,10 @@ def correct_vector(vector, bad_value=np.nan, deg=3,
     return result
 
 def fft_filter(a, cutoff_coeff, width_coeff=0.2, filter_type='high_pass'):
-    """
-    Simple lowpass or highpass FFT filter (high pass or low pass)
+    """Simple lowpass or highpass FFT filter (high pass or low pass)
 
     Filter shape is a gaussian.
-    
+
     :param a: Vector to filter
 
     :param cutoff_coeff: Coefficient defining the position of the cut
@@ -228,6 +238,8 @@ def fft_filter(a, cutoff_coeff, width_coeff=0.2, filter_type='high_pass'):
 
     :param filter_type: (Optional) Type of filter to use. Can be
       'high_pass' or 'low_pass'.
+
+    :return: Filtered vector (NaNs are replaced by the median)
     """
     if cutoff_coeff < 0. or cutoff_coeff > 1.:
         raise Exception('cutoff_coeff must be between 0. and 1.')
@@ -322,10 +334,12 @@ def interpolate_size(a, size, deg):
     """Change size of a vector by interpolation
 
     :param a: vector to interpolate
-    
+
     :param size: New size of the vector
-    
+
     :param deg: Interpolation degree
+
+    :return: Interpolated vector
     """
     if a.dtype != complex:
         f = interpolate.UnivariateSpline(np.arange(a.shape[0]), a, k=deg, s=0)
@@ -346,16 +360,18 @@ def interpolate_axis(a, new_axis, deg, old_axis=None, fill_value=np.nan):
     """Interpolate a vector along a new axis.
 
     :param a: vector to interpolate
-    
+
     :param new_axis: Interpolation axis
-    
+
     :param deg: Interpolation degree
-    
+
     :param old_axis: (Optional) Original vector axis. If None,
       a regular range axis is assumed (default None).
 
     :param fill_value: (Optional) extrapolated points are filled with
       this value (default np.nan)
+
+    :return: Interpolated vector (same size as new_axis)
     """
     returned_vector=False
     if old_axis is None:
@@ -394,7 +410,13 @@ def interpolate_axis(a, new_axis, deg, old_axis=None, fill_value=np.nan):
 
 @numba.njit(cache=True)
 def _robust_unwrap(vec, dis):
-    """Compiled core of :py:func:`robust_unwrap`"""
+    """Compiled core of :py:func:`robust_unwrap`
+
+    :param vec: 1d vector of floats
+    :param dis: Discontinuity
+
+    :return: Unwrapped vector
+    """
     nvec = np.fmod(vec, dis)
     last = np.nan
     for i in range(nvec.size):
@@ -417,10 +439,12 @@ def robust_unwrap(vec, dis):
 
     Note that the returned vector will start somewhere around 0 since
     all modulo bias is removed.
-    
+
     :param vec: 1d Vector to unwrap.
 
     :param dis: discontinuity (eg. np.pi)
+
+    :return: Unwrapped vector. The NaNs of the input are kept.
     """
     orb.utils.validate.is_1darray(vec)
     
@@ -438,9 +462,22 @@ def robust_unwrap(vec, dis):
 
 
 def complex2float(a):
+    """Concatenate the real part and the imaginary part of a vector in one
+    vector of floats.
+
+    :param a: Tuple (real part, imaginary part)
+
+    :return: 1d vector of floats
+    """
     return np.concatenate([a[0], a[1]])
 
 def float2complex(a):
+    """Inverse of :py:func:`~complex2float`.
+
+    :param a: 1d vector of floats
+
+    :return: Tuple (real part, imaginary part)
+    """
     return (a[:a.size//2], a[a.size//2:])
     
 
@@ -462,6 +499,15 @@ class Interp2d(object):
     """
 
     def __init__(self, x, y, z):
+        """Compute the coefficients of the interpolation. See the class
+        documentation for the parameters.
+
+        :param x: Grid coordinates along the columns of z
+
+        :param y: Grid coordinates along the rows of z
+
+        :param z: Values, array of shape (y.size, x.size)
+        """
         x = np.asarray(x, dtype=float).ravel()
         y = np.asarray(y, dtype=float).ravel()
         z = np.asarray(z, dtype=float)

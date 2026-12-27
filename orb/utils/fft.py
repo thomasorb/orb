@@ -3,6 +3,10 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: fft.py
 
+"""Fourier transform related functions: phase cleaning, apodization
+windows, FFT and non-uniform DFT, phase model.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -40,11 +44,20 @@ import orb.constants
 
 def mod2pi(a):
     """Return the smallest signed modulo 2 pi of any angle in radians
+
+    :param a: Angle in radians (can be a numpy array)
+
+    :return: Angle between -pi and pi.
     """
     return np.arctan2(np.sin(a), np.cos(a))
 
 def clean_phase(ph):
     """Return a cleaned phase vector (which does not depend on an arbitrary modulo pi)
+
+    :param ph: Phase vector in radians
+
+    :return: Unwrapped phase vector, or a vector filled with NaNs if one of the
+      input samples is a NaN.
     """
     ph = orb.utils.vector.robust_unwrap(np.copy(ph), 2*np.pi)
     if np.any(np.isnan(ph)):
@@ -136,9 +149,11 @@ def cube_raw_fft(x, apod=None):
     beeing the interferogram axis)
 
     :param x: Interferogram cube
-    
+
     :param apod: (Optional) Apodization function used. See
       :py:meth:`utils.gaussian_window` (default None)
+
+    :return: Absolute value of the FFT, with the same shape as the input cube.
     """
     x = np.copy(x)
     N = x.shape[-1]
@@ -154,6 +169,8 @@ def cube_raw_fft(x, apod=None):
     zv = np.zeros(zv_shape)
     zv[:,int(N/2):int(N/2)+N] = x
     # FFT
+    # # only the first half of the spectra is kept (the second half is
+    # # symmetric because the interferograms are real)
     return np.abs((np.fft.fft(zv))[::,:N])
 
 def norton_beer_window(fwhm='1.6', n=1000):
@@ -236,6 +253,10 @@ def width2apod(width):
 
     As the inverse is at least complicated to compute. This is done via
     minimization.
+
+    :param width: Width of the function relatively to the unapodized one
+
+    :return: Apodization coefficient.
     """
     def diff(apod, width):
         return apod2width(apod) - width
@@ -253,6 +274,9 @@ def apod2sigma(apod, fwhm):
     spectrum for a given apodization level. Unit is that of the fwhm.
 
     :param apod: Apodization level (must be >= 1.)
+    :param fwhm: FWHM of the unapodized sinc
+
+    :return: Broadening (sigma of the gaussian) in the unit of the fwhm.
     """
     broadening = 2. * (apod2width(apod) / (math.sqrt(2.) * math.pi)
                        / orb.utils.spectrum.compute_line_fwhm_pix(
@@ -265,6 +289,12 @@ def sigma2apod(sigma, fwhm):
 
     As the inverse is at least complicated to compute. This is done via
     minimization.
+
+    :param sigma: Broadening (sigma of the gaussian), in the unit of the
+      fwhm.
+    :param fwhm: FWHM of the unapodized sinc
+
+    :return: Apodization coefficient.
     """
     def diff(apod, sigma, fwhm):
         return apod2sigma(apod, fwhm) - sigma
@@ -349,12 +379,14 @@ def ndft(a, xk, vj):
     will be much lower.
 
     :param a: 1D interferogram
-    
+
     :param xk: 1D sampling steps of the interferogram. Must have the
       same size as a and must be relative to the real step length,
       i.e. if the sampling is uniform xk = np.arange(a.size).
-    
+
     :param vj: 1D frequency sampling of the output spectrum.
+
+    :return: Complex spectrum (same size as vj).
     """
     assert a.ndim == 1, 'a must be a 1d vector'
     assert vj.ndim == 1, 'vj must be a 1d vector'
@@ -371,11 +403,13 @@ def indft(a, x):
     sampled spectrum.
 
     :param a: regularly sampled spectrum.
-    
+
     :param x: positions of the interferogram samples. If x =
       range(size(a)), this function is equivalent to an idft or a
       ifft. Note that the ifft is of course much faster to
       compute. This vector may have any length.
+
+    :return: Complex interferogram (same size as x).
     """
     return _dft(np.ascontiguousarray(a, dtype=float),
                 np.ascontiguousarray(x, dtype=float), 1.) / a.size
@@ -389,6 +423,8 @@ def _dft(a, x, sign):
     :param x: Positions of the output samples
 
     :param sign: Sign of the exponential (-1 or 1)
+
+    :return: Complex vector of the same size as x (not normalized).
     """
     f = np.empty(x.size, dtype=np.complex128)
     for m in range(x.size):
@@ -437,6 +473,12 @@ def phase_model(sigma, sigmaref, p):
     A simple polynomial. Defining a reference wavenumber in the given
     axis is important since, if a 0 is not in the axis, the polynomial
     fitting is unstable. This reference is defined in the filterfile.
+
+    :param sigma: Wavenumber axis in cm-1
+    :param sigmaref: Reference wavenumber in cm-1
+    :param p: Coefficients of the polynomial, lowest order first
+
+    :return: Phase in radians on the given axis.
     """
     return np.polynomial.polynomial.polyval(sigma - sigmaref, p)
     

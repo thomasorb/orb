@@ -1,0 +1,4 @@
+# Libraries needed to build the documentation, in addition to those of
+# ORB (docs/requirements-recent.txt).
+sphinx
+sphinx_rtd_theme

@@ -3,6 +3,14 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: fft.py
 
+"""Classes related to the Fourier transform: interferograms, phases and
+spectra, in one dimension.
+
+An :py:class:`Interferogram` is transformed into a :py:class:`Spectrum`,
+which can be corrected with a :py:class:`Phase` and fitted with
+:py:meth:`Spectrum.fit`.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -88,7 +96,14 @@ class Interferogram(orb.core.Vector1d):
             raise ValueError('axis must have the same size as the interferogram')
         
     def crop(self, xmin, xmax):
-        """Crop data. see Vector1d.crop()"""
+        """Crop data. see Vector1d.crop()
+
+        :param xmin: First channel.
+        :param xmax: Last channel (not included).
+
+        :return: A new interferogram. Its parameter zpd_index is updated. The
+          ZPD must be in the cropped range.
+        """
         out = orb.core.Vector1d.crop(self, xmin, xmax, returned_class=orb.core.Vector1d)
         
         if out.axis.data.size <= 1:
@@ -105,6 +120,11 @@ class Interferogram(orb.core.Vector1d):
     def subtract_mean(self, inplace=False):
         """substraction of the mean of the interferogram where the
         interferogram is not nan
+
+        :param inplace: (Optional) If True, the interferogram is modified. If
+          False a copy is made (default False).
+
+        :return: The modified interferogram.
         """
         if not inplace:
             spec = self.copy()
@@ -114,11 +134,15 @@ class Interferogram(orb.core.Vector1d):
         return spec
 
     def subtract_low_order_poly(self, order=3, inplace=False):
-        """ low order polynomial substraction to suppress low
+        """low order polynomial substraction to suppress low
         frequency noise
 
         :param order: (Optional) Polynomial order (beware of high
           order polynomials, default 3).
+        :param inplace: (Optional) If True, the interferogram is modified. If
+          False a copy is made (default False).
+
+        :return: The modified interferogram.
         """
         if not inplace:
             spec = self.copy()
@@ -135,12 +159,20 @@ class Interferogram(orb.core.Vector1d):
 
         :param window_type: Name of the apodization function (can be
           'learner95' or a float > 1.)
+        :param inplace: (Optional) If True, the interferogram is modified. If
+          False a copy is made (default False).
+
+        :return: The apodized interferogram.
+
+        .. warning:: Nothing is done and None is returned if window_type is
+          None or the string '1.0'.
         """
         self.assert_params()
         
         if not (0 <= self.params.zpd_index <= self.dimx):
             raise ValueError('zpd index must be >= 0 and <= interferogram size')
         
+        # the window is centered on the ZPD and reaches 1 at the longest side
         x = np.arange(self.dimx, dtype=float) - self.params.zpd_index
         x /= max(np.abs(x[0]), np.abs(x[-1]))
 
@@ -166,6 +198,8 @@ class Interferogram(orb.core.Vector1d):
     def is_right_sided(self):
         """Check if interferogram is right sided (left side wrt zpd
         shorter than right side)
+
+        :return: True if the ZPD is in the first half of the interferogram.
         """
         return (self.params.zpd_index < self.dimx / 2) # right sided
         
@@ -182,10 +216,17 @@ class Interferogram(orb.core.Vector1d):
         """Multiply by Mertz (1976) ramp function to avoid counting
         symmetric samples twice and reduce emission lines contrast wrt
         the background.
+
+        :param inplace: (Optional) If True, the interferogram is modified. If
+          False a copy is made (default False).
+
+        :return: The modified interferogram.
         """
         # create ramp
         zeros_vector = np.zeros(self.dimx, dtype=self.data.dtype)
 
+        # the ramp goes from 0 to 2 over the symmetric part (centered on the
+        # ZPD) and is equal to 2 over the samples measured only once
         if self.is_right_sided():        
             sym_len = self.params.zpd_index * 2
             zeros_vector[:sym_len] = np.linspace(0,2,sym_len)
@@ -320,6 +361,8 @@ class RealInterferogram(Interferogram):
           np.sum(data). This raw number will be actualized when
           sky/stray light will be subtracted.
 
+        :param args: Args of :py:class:`~orb.fft.Interferogram`.
+        :param kwargs: Kwargs of :py:class:`~orb.fft.Interferogram`.
         """
         Interferogram.__init__(self, *args, **kwargs)
 
@@ -355,6 +398,8 @@ class RealInterferogram(Interferogram):
 
         :param arg: If None, no argument is supplied. Else, can be a
           float or a Vector1d instance.
+
+        :return: A new interferogram.
         """
         out = Interferogram.math(self, opname, arg=arg)
 
@@ -372,10 +417,15 @@ class RealInterferogram(Interferogram):
             
     def subtract_sky(self, sky):
         """Subtract sky interferogram (or any background interferogram). 
-        
+
         The values of the parameter 'pixels' in both this
         interferogram and the sky interferogram should be set to the
         number of integrated pixels.
+
+        :param sky: Sky interferogram. Must be a RealInterferogram
+          instance. It is scaled by the ratio of the numbers of pixels.
+
+        :return: A new interferogram: this interferogram is not modified.
         """
         sky = sky.copy()
         sky.data *= float(self.params.pixels) / float(sky.params.pixels)
@@ -444,6 +494,8 @@ class RealInterferogram(Interferogram):
 
     def transform(self):
         """Zero padded fft. See Interferogram.transform()
+
+        :return: An orb.fft.RealSpectrum instance.
         """
         out = Interferogram.transform(self)
 
@@ -557,6 +609,8 @@ class Phase(orb.core.Cm1Vector1d):
             guesses = np.array(new_guesses)
 
         # polynomial fit
+        # # put the variable parameters at the position of the non fixed
+        # # coefficients
         def format_guess(p):
             if coeffs is not None:
                 all_p = list()
@@ -604,7 +658,7 @@ class Phase(orb.core.Cm1Vector1d):
                                   self.axis, params=self.params)
 
     def subtract_low_order_poly(self, deg, border_ratio=0.1):
-        """ low order polynomial substraction to suppress low
+        """low order polynomial substraction to suppress low
         frequency noise
 
         :param deg: Degree of the fitting polynomial. Must be >= 0.
@@ -612,6 +666,8 @@ class Phase(orb.core.Cm1Vector1d):
         :param border_ratio: (Optional) relative width on the
           borders of the filter range removed from the fitted values
           (default 0.1)
+
+        :return: The residual phase, an orb.fft.Phase instance.
         """
         return self.subtract(orb.core.Vector1d(self.polyfit(deg, border_ratio=border_ratio).project(self.axis)))
 
@@ -625,10 +681,14 @@ class Spectrum(orb.core.Cm1Vector1d):
     def __init__(self, spectrum, err=None, axis=None, params=None, **kwargs):
         """Init method.
 
-        :param vector: A 1d numpy.ndarray vector.
+        :param spectrum: A 1d numpy.ndarray vector or the path to a
+          file. It is converted to complex if needed.
+
+        :param err: (Optional) A 1d numpy.ndarray with the uncertainties
+          (default None).
 
         :param axis: (optional) A 1d numpy.ndarray axis (default None)
-          with the same size as vector.
+          with the same size as spectrum.
         
         :param params: (Optional) A dict containing additional
           parameters giving access to more methods. The needed params
@@ -670,11 +730,20 @@ class Spectrum(orb.core.Cm1Vector1d):
         return np.copy(self.data.imag)
 
     def apodize(self, coeff):
-        """Return an apodized spectrum (works well only if spectrum is complex)"""
+        """Return an apodized spectrum (works well only if spectrum is complex)
+
+        :param coeff: Apodization coefficient (ratio of the FWHM of the
+          apodized lines over the original one). Must be > 1.
+
+        :return: A new spectrum. Nans are replaced by 0.
+        """
         spec = self.copy()
         if not np.any(np.iscomplex(self.data)):
             logging.warning('spectrum is not complex. Apodizing will not give ideal results')
         spec.data[np.isnan(spec.data)] = 0.
+        # the spectrum is mirrored to avoid a discontinuity at the borders,
+        # transformed to the interferogram space, multiplied by the window and
+        # transformed back
         zp_spec = np.concatenate([spec.data, spec.data[::-1]])
         spec_ifft = scipy.fft.ifft(zp_spec)
         x = np.linspace(0, 1, spec.dimx)
@@ -727,7 +796,12 @@ class Spectrum(orb.core.Cm1Vector1d):
         return interf
 
     def zpd_shift(self, shift):
-        """correct spectrum phase from shifted zpd"""
+        """correct spectrum phase from shifted zpd
+
+        :param shift: Shift of the ZPD in number of samples.
+
+        .. note:: The spectrum is modified in place.
+        """
         self.correct_phase(
             np.arange(self.dimx, dtype=float)
             * -1. * shift * np.pi / self.dimx)
@@ -758,12 +832,35 @@ class Spectrum(orb.core.Cm1Vector1d):
 
         It has been kept for backward compatibility. Please use the
         project method.
+
+        :param axis: New axis. See :py:meth:`orb.core.Vector1d.project`.
+        :param quality: (Optional) Zero padding factor, see
+          :py:meth:`orb.core.Vector1d.project` (default 10).
+        :param timing: (Optional) If True, the computation times are also
+          returned (default False).
+
+        :return: A new spectrum
         """
         return self.project(axis, quality=quality, timing=timing)        
 
     def prepare_fit(self, lines, fmodel='sinc', nofilter=True, **kwargs):
         """Return the input parameters, which can be reused to accelerate
         similar fits.
+
+        :param lines: List of lines to fit: names or wavenumbers in cm-1.
+        :param fmodel: (Optional) Line model: 'sinc', 'gaussian',
+          'sincgauss', 'sincabs', 'sincphased', 'sincgaussphased' or
+          'mertz' (default 'sinc').
+        :param nofilter: (Optional) If True, the filter is not part of the
+          model and the fit is restricted to the bandpass of the filter. If
+          False, the transmission of the filter is added to the model (default
+          True).
+        :param kwargs: Parameters of the models (e.g. pos_def, pos_cov,
+          sigma_guess), see :py:func:`orb.fit._prepare_input_params`. The
+          keyword signal_range, in cm-1, restricts the fitted range.
+
+        :return: A tuple (input parameters, kwargs). Both must be passed to
+          :py:meth:`~orb.fft.Spectrum.prepared_fit`.
         """
         input_params_start_time = time.time()
 
@@ -810,6 +907,7 @@ class Spectrum(orb.core.Cm1Vector1d):
         for ikey in kwargs:
             if '_def' in ikey:
                 to_tuple(ikey)
+                # one single definition is shared by all the lines
                 if len(kwargs[ikey]) <= 1:
                     kwargs[ikey] = kwargs[ikey] * len(lines)
                 
@@ -839,6 +937,29 @@ class Spectrum(orb.core.Cm1Vector1d):
     def prepared_fit(self, inputparams, max_iter=None, nogvar=False,
                      force_positive_flux=True, nofit=False, **kwargs):
         """Run a fit already prepared with prepare_fit() method.
+
+        :param inputparams: Input parameters returned by
+          :py:meth:`~orb.fft.Spectrum.prepare_fit`.
+        :param max_iter: (Optional) Maximum number of evaluations of the
+          model. If None, 300 per line with a minimum of 1000 (default None).
+        :param nogvar: (Optional) If True, the results which are
+          gvar.GVar instances are not returned, which is faster (default
+          False).
+        :param force_positive_flux: (Optional) If True, the amplitudes of the
+          lines are constrained to be positive (default True).
+        :param nofit: (Optional) If True, the parameters are not fitted: the
+          results are computed from the guess (default False).
+        :param kwargs: Parameters which replace the prepared parameters. Use
+          the kwargs returned by :py:meth:`~orb.fft.Spectrum.prepare_fit`.
+
+        :return: The fit results (see
+          :py:func:`orb.fit._fit_lines_in_spectrum`), or an empty list if the
+          fit failed.
+
+        .. note:: If the broadening obtained with a sincgauss model has no
+          valid uncertainty, the spectrum is fitted again with a sinc
+          model. In this second fit, force_positive_flux and nofit have their
+          default values.
         """
         start_time = time.time()
         kwargs_orig = dict(kwargs)
@@ -946,6 +1067,7 @@ class Spectrum(orb.core.Cm1Vector1d):
                         if 'sigma_' in ikey:
                             del new_inputparams['params'][imodel][ikey]
 
+            # force_positive_flux and nofit are not transmitted to this fit
             return self.prepared_fit(
                 new_inputparams, max_iter=max_iter,
                 nogvar=nogvar, **new_kwargs)
@@ -965,10 +1087,29 @@ class Spectrum(orb.core.Cm1Vector1d):
         Wrapper around orb.fit.fit_lines_in_spectrum.
 
         :param lines: lines to fit.
-        
+
+        :param fmodel: (Optional) Line model, see
+          :py:meth:`~orb.fft.Spectrum.prepare_fit` (default 'sinc').
+
+        :param nofilter: (Optional) If False, the filter transmission is part
+          of the model (default True).
+
         :param max_iter: (Optional) Maximum number of iterations (default None)
-        
+
+        :param nogvar: (Optional) If True, the results which are gvar.GVar
+          instances are not returned (default False).
+
+        :param force_positive_flux: (Optional) If True, the amplitudes of the
+          lines are constrained to be positive (default True).
+
+        :param nofit: (Optional) If True, the parameters are not fitted: the
+          results are computed from the guess (default False).
+
         :param kwargs: kwargs used by orb.fit.fit_lines_in_spectrum.
+
+        :return: The fit results (see
+          :py:func:`orb.fit._fit_lines_in_spectrum`), or an empty list if the
+          fit failed, for instance when max_iter is reached.
         """
         if 'snr_guess' in kwargs:
             logging.warning(
@@ -991,6 +1132,12 @@ class Spectrum(orb.core.Cm1Vector1d):
 
 
     def _get_lines_cm1(self, lines):
+        """Return the wavenumbers of a line or a list of lines.
+
+        :param lines: Line names or wavenumbers in cm-1 (or a list of them).
+
+        :return: An array of wavenumbers in cm-1.
+        """
         try:
             orb.utils.validate.is_iterable(lines)
         except Exception:
@@ -1005,6 +1152,24 @@ class Spectrum(orb.core.Cm1Vector1d):
         return np.array(lines_cm1, dtype=float)
 
     def prepare_velocity_estimate(self, lines, vel_range, precision=10):
+        """Compute the parameters of
+        :py:meth:`~orb.fft.Spectrum.estimate_velocity_prepared`. They depend
+        only on the lines and on the axis of the spectrum and can be reused.
+
+        :param lines: List of lines: names or wavenumbers in cm-1.
+
+        :param vel_range: A tuple (vel_min, vel_max) of the range of
+          velocities to try in km/s.
+
+        :param precision: (Optional) Number of tested velocities by channel
+          (default 10).
+
+        :return: A tuple (combs, velocities, filter range in pixels,
+          wavenumbers of the lines, oversampling ratio, precision).
+
+        .. note:: The attribute `oversampling_ratio`, needed by the other
+          estimation methods, is set by this method.
+        """
 
         lines_cm1 = self._get_lines_cm1(lines)
         
@@ -1017,6 +1182,36 @@ class Spectrum(orb.core.Cm1Vector1d):
     def estimate_velocity_prepared(self, combs, vels, precision, filter_range_pix,
                                    lines_cm1, max_comps=1, threshold=1, prod=True,
                                    return_score=False, clean=False):
+        """Estimate the velocities of the emission components from the parameters
+        computed with :py:meth:`~orb.fft.Spectrum.prepare_velocity_estimate`.
+
+        :param combs: List of combs, one by tested velocity.
+
+        :param vels: Tested velocities in km/s.
+
+        :param precision: Number of tested velocities by channel.
+
+        :param filter_range_pix: Range of the filter in pixels.
+
+        :param lines_cm1: Wavenumbers of the lines.
+
+        :param max_comps: (Optional) Maximum number of components to detect
+          (default 1).
+
+        :param threshold: (Optional) Detection threshold as a factor of the
+          std of the score (default 1).
+
+        :param prod: (Optional) If True, the score is the product of the
+          scores of the lines. If False, it is their sum (default True).
+
+        :param return_score: (Optional) If True, the scores of the components
+          are also returned (default False).
+
+        :param clean: (Optional) If True, unresolved components are removed
+          (default False).
+
+        :return: See :py:func:`orb.utils.fit.estimate_velocity_prepared`.
+        """
         return orb.utils.fit.estimate_velocity_prepared(
             self.data.real, vels, combs, precision, filter_range_pix, max_comps,
             lines_cm1, self.axis.data, self.oversampling_ratio,
@@ -1039,8 +1234,29 @@ class Spectrum(orb.core.Cm1Vector1d):
         :param max_comps: Maximum number of components to detect. The
           number of detected components can be lower.
 
+        :param precision: (Optional) Number of tested velocities by channel
+          (default 10).
+
         :param threshold: Detection threshold as a factor of the std
           of the calculated score.
+
+        :param prod: (Optional) If True, the score of a velocity is the
+          product of the scores of the lines (all the lines must be present).
+          If False, it is their sum (default True).
+
+        :param return_score: (Optional) If True, the scores of the components
+          are also returned (default False).
+
+        :param clean: (Optional) If True, unresolved components are removed
+          (default False).
+
+        :param return_fit: (Optional) If True, the result of a fit with fixed
+          velocities, equal to the estimated ones, is returned instead of the
+          estimated parameters (default False).
+
+        :return: A tuple (velocities in km/s, fluxes), or (velocities, fluxes,
+          scores) if return_score is True. The velocities of the components
+          which are not detected are set to nan.
         """
         Lines = orb.core.Lines()
 
@@ -1064,6 +1280,8 @@ class Spectrum(orb.core.Cm1Vector1d):
         if return_score:
             vel, score = vel
 
+        # fit the amplitudes only: the lines are shifted at the estimated
+        # velocities and their positions are fixed
         if return_fit:
             _, params = self.get_autofit_parameters(velocities=vel, lines=lines)
 
@@ -1092,13 +1310,24 @@ class Spectrum(orb.core.Cm1Vector1d):
     
     def get_autofit_parameters(self, velocities=None, lines=None, fmodel='sinc'):
         """Return a set of common fit definitions for multiple components.
-        
+
         :param velocities: Tuple of velocities (the number of
           velocities defines the number of components)
 
         :param lines: If None, lines are automatically choosen in the
           filter range. Lines must be passed as a list of strings.
 
+        :param fmodel: (Optional) Line model. If 'sincgauss' the definition of
+          the broadening is added: one value shared by all the lines, with a
+          guess at 10 km/s (default 'sinc').
+
+        :return: A tuple (lines, params) where lines is the list of lines of
+          one component and params a dict of keyword arguments for
+          :py:meth:`~orb.fft.Spectrum.fit`.
+
+        .. note:: The lines of a component share the same velocity. The flux
+          ratios [NII]6583/[NII]6548 and [OIII]5007/[OIII]4959 are fixed to
+          their theoretical values if both lines are passed.
         """
         params = dict()
         Lines = orb.core.Lines()
@@ -1148,6 +1377,7 @@ class Spectrum(orb.core.Cm1Vector1d):
         amp_guess = list()
         
         for i, ivel in zip(range(ncomp), velocities):
+            # one independent amplitude by line and by component
             _amp_def = np.arange(len(lines)) + i * 100
             _amp_guess = np.ones(len(lines), dtype=float)
 
@@ -1221,13 +1451,32 @@ class Spectrum(orb.core.Cm1Vector1d):
         :param vel_range: A tuple (vel_min, vel_max) of the range of
           velocities to try.
 
+        :param fmodel: (Optional) Line model (default 'sinc').
+
         :param max_comps: Maximum number of components to detect. The
           number of detected components can be lower.
+
+        :param precision: (Optional) Number of tested velocities by channel
+          (default 10).
 
         :param threshold: Detection threshold as a factor of the std
           of the calculated score.
 
+        :param prod: (Optional) If True, the score of a velocity is the
+          product of the scores of the lines. If False, it is their sum
+          (default True).
+
+        :param return_score: (Optional) Not used (default False).
+
+        :param clean: (Optional) If True, unresolved components are removed
+          (default False).
+
+        :param kwargs: Kwargs of :py:meth:`~orb.fft.Spectrum.fit`. They
+          replace the automatic parameters.
+
         .. note:: Other parameters are the same as in fit().
+
+        :return: The fit results, see :py:meth:`~orb.fft.Spectrum.fit`.
         """
 
         if lines is None:
@@ -1258,6 +1507,21 @@ class Spectrum(orb.core.Cm1Vector1d):
 
     
     def estimate_flux(self, lines, vel, max_comps=1, return_amp=False):
+        """Provide a fast estimate of the flux of the lines from the estimated
+        velocities. See :py:func:`orb.utils.fit.estimate_flux`.
+
+        :param lines: List of lines: names or wavenumbers in cm-1.
+
+        :param vel: List of velocities in km/s, one by component.
+
+        :param max_comps: (Optional) Number of components (default 1).
+
+        :param return_amp: (Optional) If True, amplitudes are returned instead
+          of fluxes (default False).
+
+        :return: A list with, for each component, the list of the fluxes of
+          the lines. Nans are returned if the velocity of the component is nan.
+        """
 
         lines_cm1 = self._get_lines_cm1(lines)
         
@@ -1296,7 +1560,7 @@ class Spectrum(orb.core.Cm1Vector1d):
 
         :param max_iter: Maximum number of iterations
 
-        :param clean_ils: ILS of the cleaned emission lines. Can be 'gaussian' or 'sinc'.
+        :param cleaned_ils: ILS of the cleaned emission lines. Can be 'gaussian' or 'sinc'.
 
         :param damp: Dampening factor on emission line replacement, must be <= 1.
 
@@ -1398,14 +1662,17 @@ class RealSpectrum(Spectrum):
     def __init__(self, *args, **kwargs):
         """Init method.
 
-        important parameters that must be supplied in params (if the
-          spectrum does not come from Interfrogram.transform()):
+        Important parameters that must be supplied in params (if the
+        spectrum does not come from Interferogram.transform()):
 
         - pixels: number of integrated pixels (default 1)
 
         - source_counts: total number of counts in the source. Must be
           a float. Used to estimate the modulation
           efficiency.
+
+        :param args: Args of :py:class:`~orb.fft.Spectrum`.
+        :param kwargs: Kwargs of :py:class:`~orb.fft.Spectrum`.
         """
         Spectrum.__init__(self, *args, **kwargs)
         
@@ -1454,12 +1721,14 @@ class RealSpectrum(Spectrum):
     
     def subtract_sky(self, sky):
         """Subtract spectrum interferogram (or any background spectrum).
-        
+
         :param sky: A spectrum instance.
 
         The values of the parameter 'pixels' in both this
         interferogram and the sky interferogram should be set to the
         number of integrated pixels.
+
+        :return: A new spectrum: this spectrum is not modified.
         """
         sky = sky.copy()
         sky.data *= float(self.params.pixels) / float(sky.params.pixels)
@@ -1483,6 +1752,16 @@ class StandardSpectrum(RealSpectrum):
                       'CAMERA': 'camera'}
     
     def __init__(self, *args, **kwargs):
+        """Init method. The parameters are the parameters of
+        :py:class:`~orb.fft.RealSpectrum`.
+
+        The following parameters must be defined: OBJECT (name of the standard
+        star), instrument and camera. If airmass is not defined it is set to 1.
+
+        :param args: Args of :py:class:`~orb.fft.RealSpectrum`.
+
+        :param kwargs: Kwargs of :py:class:`~orb.fft.RealSpectrum`.
+        """
         RealSpectrum.__init__(self, *args, **kwargs)
         self.params.reset('object_name', ''.join(
             self.params.OBJECT.strip().split()).upper())
@@ -1530,6 +1809,18 @@ class StandardSpectrum(RealSpectrum):
     def compute_flux_correction_vector(self, deg=None, resolution=None, return_residual=False):
         """Compute flux correction vector by fitting a simulated model of the
         standard star on the observed spectrum.
+
+        :param deg: (Optional) Degree of the fitted polynomial. If None, it is
+          read in the filter file (default None).
+        :param resolution: (Optional) Resolution at which both spectra are
+          compared. If None, it is read in the filter file (default None).
+        :param return_residual: (Optional) If True, the normalized ratio of
+          the observed spectrum over the simulated one is also returned
+          (default False).
+
+        :return: The correction vector, an orb.core.Cm1Vector1d instance with a
+          mean of 1 in the filter, or a tuple (vector, ratio) if
+          return_residual is True.
         """
         def model(_sim, *p):
             m = _sim * np.polynomial.polynomial.polyval(np.arange(_sim.size), p)
@@ -1558,6 +1849,7 @@ class StandardSpectrum(RealSpectrum):
         spe.data[:xmin] = sim.data[xmin]
         spe.data[xmax:] = sim.data[xmax]
 
+        # channels out of the filter have no weight in the fit
         sigma = np.ones_like(spe.data, dtype=float)
         sigma[:xmin] = 1e7
         sigma[xmax:] = 1e7
@@ -1599,6 +1891,13 @@ class StandardSpectrum(RealSpectrum):
 #### CLASS PhaseMaps ############################
 #################################################
 class PhaseMaps(orb.core.Tools):
+    """Manage the phase maps computed by ORBS, i.e. the maps of the
+    coefficients of the polynomial fitted on the phase of each pixel.
+
+    The phase maps may be binned. The attributes `phase_maps` and
+    `phase_maps_err` contain the maps as they were computed. The unbinned
+    maps are obtained by interpolation.
+    """
 
     phase_maps = None
 
@@ -1714,8 +2013,10 @@ class PhaseMaps(orb.core.Tools):
         
     def _isvalid_order(self, order):
         """Validate order
-        
+
         :param order: Polynomial order
+
+        :return: True. An exception is raised if the order is not valid.
         """
         if not isinstance(order, int): raise TypeError('order must be an integer')
         order = int(order)
@@ -1741,7 +2042,13 @@ class PhaseMaps(orb.core.Tools):
             return np.copy(self.phase_maps_err[order])
 
     def get_mapped_model(self, order):
-        """Return mapped model"""
+        """Return mapped model
+
+        :param order: Polynomial order of the map
+
+        :return: A tuple (model, error) where model is the map fitted with
+          Zernike polynomials of degree 5.
+        """
         import orb.utils.stats
         warnings.simplefilter("ignore", category=RuntimeWarning)
         _phase_map = self.get_map(order)
@@ -1749,6 +2056,8 @@ class PhaseMaps(orb.core.Tools):
         _phase_map_err[_phase_map_err > np.nanmedian(_phase_map_err)
                        + 3 * orb.utils.stats.unbiased_std(
                            _phase_map_err)] = np.nan
+        # pixels with a large uncertainty are ignored, the others have all the
+        # same weight
         _phase_map[np.isnan(_phase_map_err)] = np.nan
         _phase_map_err[~np.isnan(_phase_map_err)] = 1
         _phase_map_err.fill(1.)
@@ -1803,6 +2112,18 @@ class PhaseMaps(orb.core.Tools):
         return coeffs
 
     def validate_xy(self, x, y, unbin=False):
+        """Check that a position is in the phase maps.
+
+        :param x: X position
+
+        :param y: Y position
+
+        :param unbin: (Optional) If True, the position is given in unbinned
+          pixels (default False).
+
+        :return: A tuple (x, y) of integers. An exception is raised if the
+          position is not valid.
+        """
         x = int(x)
         y = int(y)
         if unbin:
@@ -1874,10 +2195,19 @@ class PhaseMaps(orb.core.Tools):
     def generate_phase_cube(self, path, coeffs=None, x_range=None, y_range=None, silent=False):
         """Generate a phase cube from the given phase maps.
 
+        :param path: Path to the output FITS file. If None, no file is
+          written.
         :param coeffs: Used to set some coefficients to a given
           value. If not None, must be a list of length = order. set a
           coeff to a np.nan to use the phase map value.
+        :param x_range: (Optional) A tuple (xmin, xmax) in binned pixels. If
+          None, all the pixels are computed (default None).
+        :param y_range: (Optional) A tuple (ymin, ymax) in binned pixels. If
+          None, all the pixels are computed (default None).
+        :param silent: (Optional) If True, no progress bar is displayed
+          (default False).
 
+        :return: The phase cube, a numpy.ndarray.
         """
         
         if x_range is None:
@@ -1948,14 +2278,31 @@ class PhaseMaps(orb.core.Tools):
 #################################################
 
 class HighOrderPhaseCube(orb.core.Data):
+    """Manage the high order phase of a filter.
+
+    The data is a cube of shape (dimx, dimy, number of coefficients): each
+    layer is a low resolution map of a coefficient of the phase polynomial,
+    highest order first. The maps are interpolated at any position of the
+    detector of the camera 1 (in unbinned pixels).
+
+    .. seealso:: :py:meth:`orb.core.FilterFile.get_high_order_phase`
+    """
     
     
     def __init__(self, *args, **kwargs):
+        """Init the cube and the interpolation functions of the maps. The
+        parameters are the parameters of :py:class:`orb.core.Data`.
+
+        :param args: Args of :py:class:`orb.core.Data`.
+
+        :param kwargs: Kwargs of :py:class:`orb.core.Data`.
+        """
         super().__init__(*args, **kwargs)
         self.config = orb.core.Tools(self.params.instrument).config
         self.full_shape = (self.config['CAM1_DETECTOR_SIZE_X'],
                            self.config['CAM1_DETECTOR_SIZE_Y'])
         
+        # position of the centers of the binned pixels in the detector frame
         self.x_map = np.linspace(0, self.full_shape[0], self.dimx, endpoint=False)
         self.x_map += np.diff(self.x_map)[0] / 2.
         self.y_map = np.linspace(0, self.full_shape[1], self.dimy, endpoint=False)
@@ -1967,9 +2314,31 @@ class HighOrderPhaseCube(orb.core.Data):
             
         
     def get_phase_coeffs(self, x, y):
+        """Return the coefficients of the phase polynomial at a given position,
+        highest order first (as expected by numpy.polyval).
+
+        :param x: X position in unbinned pixels
+
+        :param y: Y position in unbinned pixels
+        """
         return [imap(x, y) for imap in self.maps]
             
     def get_phase(self, x, y, asarr=False, axis=None):
+        """Return the phase at a given position.
+
+        :param x: X position in unbinned pixels
+
+        :param y: Y position in unbinned pixels
+
+        :param asarr: (Optional) If True, a numpy.ndarray is returned instead
+          of an orb.fft.Phase instance (default False).
+
+        :param axis: (Optional) Axis in cm-1 on which the phase is computed
+          (numpy.ndarray or orb.core.Axis). If None, the axis stored in the
+          parameter phase_axis is used (default None).
+
+        :return: An orb.fft.Phase instance or a numpy.ndarray.
+        """
         if axis is None:
             axis = self.params.phase_axis.astype(float)
         else:
@@ -1985,9 +2354,27 @@ class HighOrderPhaseCube(orb.core.Data):
             return orb.fft.Phase(arr, axis=axis, params=self.params)
         
     def get_map(self, order):
+        """Return the map of a coefficient of the phase polynomial.
+
+        :param order: Order of the coefficient (0 is the constant term).
+        """
         return self.maps[-(order+1)](self.x_map, self.y_map)
     
     def generate_phase_cube(self, path, dimx, dimy, axis=None):
+        """Generate a phase cube which covers the whole detector.
+
+        :param path: Path to the output FITS file. If None, no file is
+          written.
+
+        :param dimx: Number of pixels of the cube along the X axis
+
+        :param dimy: Number of pixels of the cube along the Y axis
+
+        :param axis: (Optional) Axis in cm-1 (numpy.ndarray). If None, the
+          axis stored in the parameter phase_axis is used (default None).
+
+        :return: The phase cube, a numpy.ndarray.
+        """
         if axis is None:
             axis = self.params.phase_axis.astype(float)
             
