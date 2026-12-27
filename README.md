@@ -101,6 +101,18 @@ pip install lsqfit==13.0 --no-deps
 pip install fpdf --no-deps
 ```
 
+### Use recent versions of the libraries
+
+ORB, ORBS and ORCS also run with recent versions of the libraries (Python 3.13, numpy 2.5, scipy 1.18, astropy 8.0, pandas 3.1, cython 3.3, gvar 13.1, lsqfit 13.3). The exact versions with which the test suites pass are listed in [docs/requirements-recent.txt](docs/requirements-recent.txt):
+
+```bash
+conda create -n orb-recent python=3.13
+conda activate orb-recent
+pip install -r docs/requirements-recent.txt
+```
+
+then install ORB as described above (`python setup.py build_ext --inplace` to build the Cython extensions in place).
+
 ### Building GVAR
 If you encounter a problem building gvar you may want to install build-essential (for Ubuntu users)
 ```
@@ -125,3 +137,17 @@ conda env export -n orb3 > orb3.yml
 ```
 
 	  
+
+## Tests and benchmarks
+
+The folder `tests` contains a test suite which checks the numerical results of ORB against reference values (stored in `tests/reference`) and a benchmark of the core functions:
+
+```bash
+pip install pytest
+pytest tests                      # check against the reference values
+pytest tests --update-reference   # rewrite the reference values (after a wanted change of the results)
+python tests/benchmark.py --output bench.json
+python tests/benchmark.py --compare tests/reference/benchmark_master.json bench.json
+```
+
+The reference values fix the behaviour of the code at the time they were written: they detect any change of the results, they are not a proof that the results are correct.

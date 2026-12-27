@@ -580,12 +580,12 @@ def simulate_instrument(lines, lines_flux_erg, instrument, filter_name, total_ti
 
     if instrument == 'thesee':
         interf_instrum.data = orb.utils.sim.emccd_gain(
-            interf_instrum.data.astype(float), gain).astype(int).astype(np.float128)
+            interf_instrum.data.astype(float), gain).astype(int).astype(np.longdouble)
     else:
-        interf_instrum.data = np.random.poisson(interf_instrum.data.astype(float)).astype(int).astype(np.float128)
+        interf_instrum.data = np.random.poisson(interf_instrum.data.astype(float)).astype(int).astype(np.longdouble)
         interf_instrum.data += np.random.standard_normal(interf_instrum.data.shape) * readout_noise
         interf_instrum.data += 100 # to avoid negative values for poisson noise (same as bias)
-        interf_instrum.data = interf_instrum.data.astype(int).astype(np.float128)
+        interf_instrum.data = interf_instrum.data.astype(int).astype(np.longdouble)
     spectrum_instrum = interf_instrum.get_spectrum()
 
     # spectrum calibration

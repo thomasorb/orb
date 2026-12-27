@@ -1,0 +1,27 @@
+# Recent versions of the libraries with which the test suites of ORB,
+# ORBS and ORCS pass (December 2026, Python 3.13).
+# The versions of the original environment (docs/orb3.yml) are still
+# supported.
+#
+#   pip install -r docs/requirements-recent.txt
+#
+numpy==2.5.5
+scipy==1.18.1
+astropy==8.0.3
+cython==3.3.2
+pandas==3.1.2
+h5py==3.16.0
+tables==3.11.1
+matplotlib==3.11.2
+photutils==3.2.0
+astroquery==0.4.12
+reproject==0.21.0
+pyregion==2.3.0
+gvar==13.1.11
+lsqfit==13.3.1
+dill==0.4.1
+bottleneck==1.6.1
+fpdf==1.7.2
+gitpython
+setuptools
+pytest
