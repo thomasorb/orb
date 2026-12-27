@@ -695,6 +695,37 @@ class Spectrum(orb.core.Cm1Vector1d):
             wavenumber=self.params['wavenumber'])
 
     
+    def inverse_transform(self):
+        """Return the inverse transform of the spectrum. This should be the
+        exact inverse transform of Interferogram.transform()
+
+        Only spectra with a null imaginary part are handled.
+        """
+        spec = self.copy()
+        spec.data[np.isnan(spec.data)] = 0.
+        if np.any(np.iscomplex(spec.data)):
+            raise NotImplementedError(
+                'inverse transform of a complex spectrum is not implemented')
+
+        # spectrum is flipped if order is even
+        if self.has_params():
+            if int(self.params.order)&1:
+                spec.reverse()
+
+        spec.data = spec.data.astype(np.complex128)
+        
+        a = np.concatenate((spec.data, np.zeros(spec.dimx)))
+        a_ifft = scipy.fft.ifft(a)
+        a_interf = np.concatenate(
+            (a_ifft[-self.params.zpd_index:], 
+             a_ifft[:self.params.step_nb - self.params.zpd_index]))
+
+        # compensate energy lost in the imaginary part !
+        a_interf = a_interf.real.astype(float) * 2.
+        
+        interf = Interferogram(a_interf, params=self.params)
+        return interf
+
     def zpd_shift(self, shift):
         """correct spectrum phase from shifted zpd"""
         self.correct_phase(

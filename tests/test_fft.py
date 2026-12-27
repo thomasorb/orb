@@ -326,3 +326,23 @@ def test_standard(ref, name):
     flux = std.simulate_measured_flux('SN3', cm1_axis)
     ref.check('measured_flux', np.array(getattr(flux, 'data', flux), dtype=float),
               rtol=1e-6)
+
+
+def test_inverse_transform():
+    """The lines of a real spectrum are cosines centered on the ZPD."""
+    step_nb, zpd_index, channel = 200, 50, 80
+    params = dict(step=2943, order=8, filter_name='SN3', calib_coeff=1.03,
+                  calib_coeff_orig=1.03, zpd_index=zpd_index, nm_laser=543.5,
+                  instrument='sitelle', wavenumber=True, exposure_time=10.,
+                  step_nb=step_nb, apodization=1.)
+    data = np.zeros(step_nb, dtype=complex)
+    data[channel] = 1.
+    axis = orb.utils.spectrum.create_cm1_axis(step_nb, 2943, 8, corr=1.03)
+    spectrum = orb.fft.Spectrum(data, axis=axis.astype(float), params=params)
+    interf = spectrum.inverse_transform().data
+    opd = np.arange(step_nb) - zpd_index
+    np.testing.assert_allclose(
+        interf, np.cos(np.pi * channel * opd / step_nb) / step_nb, atol=1e-12)
+    spectrum.data[channel] = 1j
+    with pytest.raises(NotImplementedError):
+        spectrum.inverse_transform()

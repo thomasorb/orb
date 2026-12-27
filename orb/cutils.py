@@ -41,8 +41,6 @@ import orb.utils.spectrum
 import orb.utils.stats
 import orb.utils.vector
 
-from math import radians
-
 from orb.utils.astrometry import (
     brute_photometry, gaussian_array2d, moffat_array2d, multi_fit_stars,
     surface_value)
@@ -60,8 +58,16 @@ from orb.utils.spectrum import (
     gaussian1d, get_cm1_axis_max, get_cm1_axis_min, get_cm1_axis_step,
     get_nm_axis_max, get_nm_axis_min, get_nm_axis_step, sinc1d)
 
-from orb.utils.stats import meansigcut2d, part_value, robust_average
+from orb.utils.stats import meansigcut2d, part_value
 
+
+def radians(deg):
+    """Convert degrees to radians"""
+    return math.radians(deg)
+
+def robust_average(x, w):
+    """See :py:func:`orb.utils.stats.robust_average`"""
+    return orb.utils.stats.robust_average(x, w)
 
 def robust_mean(x):
     """See :py:func:`orb.utils.stats.robust_mean`"""
@@ -224,3 +230,37 @@ def fast_pix2w(pix, axis_min, axis_step):
     """Conversion of pixel to wavelength/wavenumber, see
     :py:func:`orb.utils.spectrum.fast_pix2w`"""
     return pix * axis_step + axis_min
+
+def im2rgba(im, mpl_colorbar, vmin, vmax, xmin, xmax, ymin, ymax,
+            computed_pixels, last_arr8, res=1000):
+    """Compute RGBA from image given a matplotlib colorbar instance.
+
+    :param im: Image
+    :param mpl_colorbar: A matplotlib colorbar instance
+    :param vmin: min value of the colorbar
+    :param vmax: max value of the colorbar
+    :param xmin: min x index of the region to compute
+    :param xmax: max x index of the region to compute
+    :param ymin: min y index of the region to compute
+    :param ymax: max y index of the region to compute
+    :param computed_pixels: Array giving the already computed pixels
+    :param last_arr8: If not None, last computed array (it is modified).
+    :param res: (Optional) Lookup table resolution (default 1000)
+    """
+    color_mapper = mpl_colorbar.to_rgba(
+        np.linspace(vmin, vmax, res), alpha=None, bytes=True)
+    if last_arr8 is None:
+        arr8 = np.full((im.shape[1], im.shape[0], 4), 255, dtype=np.uint8)
+    else:
+        arr8 = last_arr8
+
+    x, y = np.nonzero(computed_pixels[xmin:xmax, ymin:ymax] < 1)
+    x, y = x + xmin, y + ymin
+    values = im[x, y]
+    nans = np.isnan(values)
+    index = np.clip((np.where(nans, vmin, values) - vmin) / (vmax - vmin),
+                    0, 1) * (res - 1)
+    colors = color_mapper[index.astype(int), :3]
+    colors[nans] = 255
+    arr8[y, x, :3] = colors
+    return arr8

@@ -1588,6 +1588,47 @@ def in_ellipse(x, y, x0, y0, rX, rY, theta):
     Y = (x - x0) * np.sin(a) - (y - y0) * np.cos(a)
     return np.sqrt(X**2. + (e*Y)**2.) < rX
 
+def extract_elliptical_profile(im, x0, y0, rX, rY, theta, n=20, percentile=None):
+    """Extract the elliptical profile of a source
+
+    :param im: Image
+    :param x0: X position of the center
+    :param y0: Y position of the center
+    :param theta: Angle of the ellipse (in deg)
+    :param rX: Radius of the X axis
+    :param rY: Radius of the Y axis
+    :param n: (Optional) Number of divisions (default 20)
+    
+    :param percentile: (Optional) percentile instead of std. Return
+      (r, lmedian, [lmin, lmax]). Remember that the 1-sigma percentile
+      is 15.865 for a gaussian distribution (default None).
+    
+
+    :return: a tuple (r, l, lerr) where r is the list of radiuses
+      along rX, l the mean luminosity in the ellipse portion
+      corresponding to the radius, lerr the standard deviation of the
+      luminosity in the same portion of the ellipse.
+    """
+    X, Y = np.mgrid[0:im.shape[0],0:im.shape[1]]
+    l = list()
+    lerr = list()
+    r = list()
+    coeffs = np.linspace(0, 1, n+1)[1:]
+    for i in range(n):
+        mask = in_ellipse(X, Y, x0, y0, coeffs[i]*rX, coeffs[i]*rY, theta)
+        if i > 0:
+            mask &= ~in_ellipse(X, Y, x0, y0, coeffs[i-1]*rX, coeffs[i-1]*rY, theta)
+            r.append((coeffs[i] + coeffs[i-1])/2. * rX)
+        else: r.append(coeffs[i]/2. * rX)
+        l.append(np.nanmedian(im[mask]))
+        if percentile is None:
+            lerr.append(np.nanstd(im[mask]))
+        else:
+            lerr.append([
+                np.nanpercentile(im[mask], percentile),
+                np.nanpercentile(im[mask], 100. - percentile)])
+    return np.array(r), np.array(l), np.array(lerr)
+
 def bf_laser_aligner(im1, im2, init_dx, init_dy, init_angle, zf,  binning=4):
     """Align two complementary laser frames (i.e. cam1 and cam2) with
     a brute force algorithm.

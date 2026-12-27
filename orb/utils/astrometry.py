@@ -2457,6 +2457,40 @@ def fit_wcs_from_points(
     return wcs
 
 
+def histogram_registration(star_list1, star_list2, dimx, dimy, xy_bins):
+    """Fast histogram registration of an image based on the comparison
+    of two star lists: one created from the real star position in the
+    image and the other from, e.g. a catalog.
+
+    :param star_list1: first list of stars
+
+    :param star_list2: second list of stars
+
+    :param dimx: X dimension of the image in pixels
+
+    :param dimy: Y dimension of the image inp ixels
+
+    :param xy_bins: number of bins along X and Y
+
+    .. warning:: This kind of registration is very sensitive to the
+      angle between each list. It is better to use it on a range of
+      angles (steps of 0.5 degree) to make sure the best correlation
+      is found.
+    """
+
+    hist_bins = np.linspace(0, max(dimx, dimy), xy_bins)
+    hist1, axes = np.histogramdd(
+        star_list1, bins=[hist_bins,hist_bins])
+    hist2, axes = np.histogramdd(
+        star_list2, bins=[hist_bins,hist_bins])
+    hist_corr = signal.correlate2d(hist1, hist2, mode='same')
+    max_index = np.unravel_index(np.nanargmax(hist_corr), hist1.shape)
+    max_corr = np.nanmax(hist_corr)
+    max_dx = hist_bins[max_index[0]] - dimx / 2.
+    max_dy = hist_bins[max_index[1]] - dimx / 2.
+
+    return max_corr, max_dx, max_dy
+
 def get_cd(wcs):
     """Return CD matrix from a header with PC matrix.
 
