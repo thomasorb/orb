@@ -2504,7 +2504,7 @@ class Vector1d(Data):
                 raise TypeError('axis must be compatible with an orb.core.Axis instance: {}'.format(type(new_axis)))
             
         if len(self.axis.data) == len(new_axis.data):
-            if np.all(np.isclose(self.axis.data - new_axis.data, 0)):
+            if np.all(np.abs(self.axis.data - new_axis.data) <= 1e-8):
                 if timing:
                     return self.copy(), None
                 else:
@@ -2592,7 +2592,7 @@ class Vector1d(Data):
             if isinstance(arg, Vector1d):
                 project = True
                 if len(out.axis.data) == len(arg.axis.data):
-                    if np.all(np.isclose(out.axis.data - arg.axis.data, 0)):
+                    if np.all(np.abs(out.axis.data - arg.axis.data) <= 1e-8):
                         project = False
                 if project:
                     arg = arg.project(out.axis)
@@ -2709,7 +2709,9 @@ class Axis(Vector1d):
 
         # check that axis is regularly sampled
         diff = np.diff(self.data)
-        if np.any(~np.isclose(diff - diff[0], 0.)):
+        # (this is np.isclose without its overhead: an axis is created for
+        # each vector)
+        if not np.all(np.abs(diff - diff[0]) <= 1e-8):
             # handle old low precision axes (stored as float16)
             if np.all(np.abs((diff - diff[0]) / np.abs(diff)) < 1e-3):
                 self.data = np.linspace(self.data[0], self.data[-1], self.data.size)
@@ -2820,7 +2822,7 @@ class Cm1Vector1d(Vector1d):
             if not self.has_param('resolution'):
                 self.set_param('resolution', resolution)
                 
-            elif not np.all(np.isclose(resolution - self.params.resolution, 0)):
+            elif not np.all(np.abs(resolution - self.params.resolution) <= 1e-8):
                     logging.debug('computed resolution {} is different from recorded resolution {}'.format(resolution, self.params.resolution))
 
             
@@ -2828,7 +2830,8 @@ class Cm1Vector1d(Vector1d):
         """Return filter bandpass in cm-1"""
         if 'filter_cm1_min' not in self.params or 'filter_cm1_max' not in self.params:
             
-            cm1_min, cm1_max = FilterFile(self.params.filter_name).get_filter_bandpass_cm1()
+            cm1_min, cm1_max = get_shared_filter_file(
+                self.params.filter_name).get_filter_bandpass_cm1()
             logging.debug('Uneffective call to get filter bandpass. Please provide filter_cm1_min and filter_cm1_max in the parameters.')
             self.set_param('filter_cm1_min', cm1_min)
             self.set_param('filter_cm1_max', cm1_max)
@@ -2899,6 +2902,26 @@ class Cm1Vector1d(Vector1d):
         return spectrum
         
     
+_filter_files_cache = dict()
+
+def get_shared_filter_file(filter_name):
+    """Return a FilterFile instance which is kept in memory. It must not be
+    modified.
+
+    Use this function to get only some parameters of the filter in a function
+    called for each pixel: a filter file takes a few ms to load.
+
+    :param filter_name: Name of the filter or path to the filter file.
+    """
+    key = str(filter_name)
+    if os.path.exists(key):
+        # the file may have been modified
+        key = (os.path.abspath(key), os.stat(key).st_mtime_ns)
+    if key not in _filter_files_cache:
+        _filter_files_cache[key] = FilterFile(filter_name)
+    return _filter_files_cache[key]
+
+
 #################################################
 #### CLASS FilterFile ###########################
 #################################################

@@ -962,9 +962,9 @@ def project(data, old_axis, new_axis, quality):
         zp_axis = (np.arange(zp_spec.size)
                    * (old_axis[1] - old_axis[0]) * ax_ratio
                    + old_axis[0])
-        f = interpolate.interp1d(zp_axis,
-                                       zp_spec,
-                                       bounds_error=False)
+        # (an axis is always naturally ordered)
+        f = interpolate.interp1d(zp_axis, zp_spec, bounds_error=False,
+                                 assume_sorted=True)
 
     else:
         f = interpolate.interp1d(old_axis.astype(np.longdouble),

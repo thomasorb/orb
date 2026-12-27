@@ -506,7 +506,8 @@ class Phase(orb.core.Cm1Vector1d):
         if amplitude is not None:
             assert len(amplitude) == self.dimx, 'amplitude vector must have same shape as phase vector'
             
-        sigmaref = orb.core.FilterFile(self.params.filter_name).get_phase_fit_ref()
+        sigmaref = orb.core.get_shared_filter_file(
+            self.params.filter_name).get_phase_fit_ref()
         
         deg = int(deg)
         if deg < 0: raise ValueError('deg must be >= 0')
@@ -1816,6 +1817,29 @@ class PhaseMaps(orb.core.Tools):
             model.astype(float),
             axis=self.axis, params=self.params)
         
+    def get_phase_column(self, x, y_min, y_max, unbin=False):
+        """Return the phase of all the pixels of a part of a column as an
+        array of shape (y_max - y_min, axis size).
+
+        This is much faster than calling :py:meth:`~get_phase` for each
+        pixel.
+
+        :param x: X position (detector position)
+
+        :param y_min: First Y position
+
+        :param y_max: Last Y position (excluded)
+
+        :param unbin: If True, positions are unbinned position
+          (i.e. real positions on the detector) (default False).
+        """
+        self.validate_xy(x, y_min, unbin=unbin)
+        self.validate_xy(x, y_max - 1, unbin=unbin)
+        maps = self.unbinned_maps if unbin else self.phase_maps
+        coeffs = np.array([imap[int(x), int(y_min):int(y_max)] for imap in maps])
+        return orb.utils.fft.phase_model(
+            self.axis, self.sigmaref, coeffs).astype(float)
+
     def generate_phase_cube(self, path, coeffs=None, x_range=None, y_range=None, silent=False):
         """Generate a phase cube from the given phase maps.
 

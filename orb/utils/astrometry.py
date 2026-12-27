@@ -66,17 +66,38 @@ def _fill_gaussian_array2d(arr, h, a, dx, dy, fwhm):
 def _surface_value(dimx, dimy, xc, yc, rmin, rmax, sub_div):
     """Compiled core of :py:meth:`~surface_value`"""
     S = np.zeros((dimx, dimy))
-    value = 1. / sub_div**2
     # center and radii in sub-pixels
     xc = (xc + 0.5) * sub_div - 0.5
     yc = (yc + 0.5) * sub_div - 0.5
     rmin *= sub_div
     rmax *= sub_div
-    for isub in range(dimx * sub_div):
-        for jsub in range(dimy * sub_div):
-            r = math.sqrt((isub - xc)**2 + (jsub - yc)**2)
-            if rmin <= r <= rmax:
-                S[isub // sub_div, jsub // sub_div] += value
+
+    # surface of a pixel as a function of the number of its sub-pixels which
+    # are in the annulus
+    surface = np.zeros(sub_div**2 + 1)
+    for ik in range(sub_div**2):
+        surface[ik + 1] = surface[ik] + 1. / sub_div**2
+
+    # Only the pixels crossed by a border of the annulus must be divided.
+    # The others are completely in or out, given the distance of their
+    # center and their half diagonal (+ a security margin)
+    half_size = (sub_div - 1) / 2.
+    half_diag = half_size * math.sqrt(2.) + 1e-3
+    for ii in range(dimx):
+        for ij in range(dimy):
+            r = math.sqrt((ii * sub_div + half_size - xc)**2
+                          + (ij * sub_div + half_size - yc)**2)
+            if r + half_diag < rmin or r - half_diag > rmax:
+                continue
+            nb = 0
+            if r - half_diag > rmin and r + half_diag < rmax:
+                nb = sub_div**2
+            else:
+                for isub in range(ii * sub_div, (ii + 1) * sub_div):
+                    for jsub in range(ij * sub_div, (ij + 1) * sub_div):
+                        r = math.sqrt((isub - xc)**2 + (jsub - yc)**2)
+                        if rmin <= r <= rmax: nb += 1
+            S[ii, ij] = surface[nb]
     return S
 
 @numba.njit(cache=True)

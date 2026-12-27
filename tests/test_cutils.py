@@ -1,7 +1,7 @@
-"""Tests of the compiled extensions orb.cutils and orb.cgvar.
+"""Tests of the functions which were formerly compiled with Cython.
 
-These functions are the candidates for a rewrite (numba or pure numpy): the
-reference values stored here must be reproduced by any new implementation.
+The reference values come from the Cython version. orb.cutils and orb.cgvar
+only give access to these functions with their former names.
 """
 import numpy as np
 import pytest
