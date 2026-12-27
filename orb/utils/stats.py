@@ -3,6 +3,8 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: stats.py
 
+"""Statistical functions robust to NaNs and outliers."""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -33,6 +35,11 @@ def robust_modulo(_dat, mod):
     compute the residual of a phase fit (which is known modulo pi)
 
     This is robust to NaN and fast.
+
+    :param _dat: Array of values
+    :param mod: Modulo
+
+    :return: Array of values between -mod/2 and mod/2
     """
     warnings.simplefilter('ignore', RuntimeWarning)
     _dat = np.copy(_dat)
@@ -58,6 +65,10 @@ def unbiased_std(a):
     Robust to outliers, but the underlying distribution must be Normal-ish
 
     https://en.wikipedia.org/wiki/Robust_measures_of_scale
+
+    :param a: Distribution of values
+
+    :return: Standard deviation
     """
     return np.diff(np.nanpercentile(a, [25,75]))[0]/1.349
 
@@ -65,6 +76,13 @@ def unbiased_mean(a, perc=16):
     """Return an unbiased measure of the mean.
 
     Robust to outliers, but the underlying distribution must be Normal-ish between the choosen percentile limit.
+
+    :param a: Distribution of values
+    :param perc: (Optional) Percentage of the lowest and of the highest values
+      which are not considered (default 16, i.e. only the values at less than 1
+      sigma are kept).
+
+    :return: Mean of the central part of the distribution
     """
     a_sorted = np.array(a).flatten()
     a_sorted = np.sort(a_sorted[~np.isnan(a_sorted)])
@@ -78,6 +96,8 @@ def _robust_apply(func, a):
     :param func: Function to apply (e.g. np.nanmean)
 
     :param a: An array (it is not modified)
+
+    :return: A float or a complex
     """
     if a.dtype == np.dtype(float) or a.dtype == np.dtype(complex):
         isinf = np.isinf(a)
@@ -89,21 +109,32 @@ def _robust_apply(func, a):
     return func(a)
 
 def _warn_if_nan(result, warn):
-    """Log a warning if a result is NaN"""
+    """Log a warning if a result is NaN
+
+    :param result: Result of the operation (float or complex)
+    :param warn: If False nothing is logged
+
+    :return: The result
+    """
     if warn and np.isnan(result.imag) and np.isnan(result.real):
         logging.warning('Only NaN values found in the given array')
     return result
 
 def robust_mean(a, weights=None, warn=True):
     """Compute the mean of a distribution even with NaN values
-    
+
     :param a: A distribution of values
 
     :param weights: Weights of each value of a (Must have the same
       length as a). If None, weights are all considered equal to 1
       (default None).
-      
+
     :param warn: If True, warnings are raised.
+
+    :return: The mean
+
+    .. note:: To get a weighted mean, the mean of the weights must be equal to 1
+      (see :py:func:`~robust_average`).
     """
     if not isinstance(a, np.ndarray):
         a = np.array(a)
@@ -126,6 +157,8 @@ def robust_average(a, weights):
 
     .. note:: To get a weighted average the MEAN of the weights must
       be equal to 1.
+
+    :return: Mean of the array multiplied by its weights
     """
     a = np.asarray(a)
     weights = np.asarray(weights)
@@ -137,6 +170,7 @@ def robust_average(a, weights):
                        robust_average(a.imag, weights.imag))
 
     def inf2nan(x):
+        """Replace infinite values by NaNs"""
         if x.dtype != np.dtype(float): return x
         return np.where(np.isinf(x), np.nan, x)
 
@@ -144,10 +178,12 @@ def robust_average(a, weights):
 
 def robust_std(a, warn=True):
     """Compute the std of a distribution even with NaN values
-        
+
     :param a: A distribution of values
 
     :param warn: If True, warnings are raised.
+
+    :return: The standard deviation
     """
     if not isinstance(a, np.ndarray):
         a = np.array(a)
@@ -156,10 +192,12 @@ def robust_std(a, warn=True):
 
 def robust_sum(a, warn=True):
     """Compute the sum of a distribution (skip NaN values)
-    
+
     :param a: A distribution of values
 
     :param warn: If True, warnings are raised.
+
+    :return: The sum
     """
     if not isinstance(a, np.ndarray):
         a = np.array(a)
@@ -172,6 +210,8 @@ def robust_median(a, warn=True):
     :param a: A distribution of values
 
     :param warn: If True, warnings are raised.
+
+    :return: The median
     """
     if not isinstance(a, np.ndarray):
         a = np.array(a)
@@ -212,7 +252,23 @@ def sigmacut(x, sigma=3., min_values=3, central_value=None, warn=False,
 
 def _sigmacut(x, sigma, min_values, central_value=None,
               return_index_list=False):
-    """Sigma cut of a 1D vector of floats. See :py:meth:`~sigmacut`"""
+    """Sigma cut of a 1D vector of floats. See :py:meth:`~sigmacut`.
+
+    :param x: 1D vector of floats
+
+    :param sigma: Number of standard deviations over which values are
+      rejected.
+
+    :param min_values: Minimum number of values to keep
+
+    :param central_value: (Optional) If None the median is used, and updated
+      at each iteration (default None).
+
+    :param return_index_list: (Optional) If True the indexes of the kept
+      values are also returned (default False).
+
+    :return: Kept values, or a tuple (kept values, indexes).
+    """
     index_list = np.arange(x.size)
     nans = np.isnan(x)
     if nans.any():

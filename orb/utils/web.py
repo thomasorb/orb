@@ -3,6 +3,11 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: image.py
 
+"""Queries to online services: SESAME (position of an object), VizieR and
+Gaia (catalogs of stars). All these functions need an access to the
+internet.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -47,7 +52,11 @@ def query_sesame(object_name, verbose=True, degree=False, pm=False):
     :param pm: (Optional) If True proper motion is also returned
       (default False) (mu_ra*cos(dec), mu_dec)
     
-    :returns: [RA, DEC]
+    :returns: A tuple (RA, DEC). If degree is False RA and DEC are lists of
+      strings [HH, MM, SS] and [DD, MM, SS]. If pm is True, a tuple (RA,
+      DEC, mu_ra, mu_dec) is returned (the proper motions are None if
+      they are not known). An empty list is returned if the object is not
+      found.
     """
     if verbose:
         logging.info("asking data from CDS server for : " + object_name)
@@ -111,7 +120,18 @@ def query_sesame(object_name, verbose=True, degree=False, pm=False):
 
 
 class Catalog(object):
+    """Description of a VizieR catalog"""
     def __init__(self, name, out, sort):
+        """Init class.
+
+        :param name: Name of the catalog in VizieR
+
+        :param out: Names of the columns to retrieve, separated by a comma. The
+          first two must be RA and DEC.
+
+        :param sort: Column used to sort the stars. If it starts with '-' the
+          values are sorted in the ascending order.
+        """
         self.name = name
         self.out = out
         self.sort = sort
@@ -138,8 +158,10 @@ def query_vizier(radius, target_ra, target_dec,
       (default 100)
 
     :param catalog: (Optional) can be 'usno' - Version B1 of the US
-      Naval Observatory catalog (2003), 'gaia' - GAIA DR1, or '2mass'
-      - 2MASS (default Gaia)
+      Naval Observatory catalog (2003), 'gaia1' - GAIA DR1, 'gaia2' -
+      GAIA DR2, 'gaia3' - GAIA EDR3, 'gaia' - the most recent one
+      (gaia3), '2mass' - 2MASS or 'pan-starrs' - Pan-STARRS DR1
+      (default 'gaia').
 
     :param return_all_columns: (Optional) If True, return all
       columns. Else only ra, dec and Mag are returned (default False).
@@ -147,7 +169,10 @@ def query_vizier(radius, target_ra, target_dec,
     :param as_pandas: (Optional) If True, results are returned as a
       pandas.DataFrame instance. Else a numpy.ndarray instance is
       returned (default False).
-    """    
+
+    :return: The brightest stars, sorted by magnitude. If as_pandas is True,
+      the columns ra and dec are added to those of the catalog.
+    """
     catalogs = {
         'usno': Catalog('USNO-B1.0',
                         '_RAJ2000,_DEJ2000,e_RAJ2000,e_DEJ2000,R2mag',
@@ -230,9 +255,10 @@ def query_vizier(radius, target_ra, target_dec,
 def query_gaia(radius, target_ra, target_dec,
                max_stars=100, as_pandas=False):
     """Return a list of star coordinates around an object in a
-    given radius based on a query to the last gaia catalog
+    given radius based on a query to the last gaia catalog.
 
-    :param radius: Radius around the target in arc-minutes.
+    :param radius: Radius around the target in arc-minutes. The stars are
+      searched in a square box with a side of twice the radius.
 
     :param target_ra: Target RA in degrees
 
@@ -241,13 +267,15 @@ def query_gaia(radius, target_ra, target_dec,
     :param max_stars: (Optional) Maximum number of rows to retrieve
       (default 100)
 
-    :param return_all_columns: (Optional) If True, return all
-      columns. Else only ra, dec and Mag are returned (default False).
-
     :param as_pandas: (Optional) If True, results are returned as a
       pandas.DataFrame instance. Else a numpy.ndarray instance is
       returned (default False).
-    """    
+
+    :return: The brightest stars, sorted by magnitude. The columns are ra,
+      dec, ra_error, dec_error, phot_g_mean_mag, pmra, pmdec, pmra_error,
+      pmdec_error and ref_epoch. If as_pandas is True, the names used by
+      :py:func:`~query_vizier` (Gmag, pmRA, pmDE, Epoch...) are also defined.
+    """
     logging.info("Looking for stars at RA: %f DEC: %f"%(target_ra, target_dec))
 
     coords = astropy.coordinates.SkyCoord(ra=target_ra, dec=target_dec,

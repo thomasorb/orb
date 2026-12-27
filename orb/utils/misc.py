@@ -3,6 +3,10 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: misc.py
 
+"""Miscellaneous functions: sorting of the lists of files, reading of ds9
+regions, observation parameters.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -38,6 +42,11 @@ import fnmatch
 def find(pattern, path):
     """Find a file from a pattern at a given path
     https://stackoverflow.com/questions/1724693/find-a-file-in-python
+
+    :param pattern: Pattern of the file name (e.g. ``'*.fits'``)
+    :param path: Path of the folder. All its subfolders are searched.
+
+    :return: List of the paths of the matching files
     """
     result = []
     for root, dirs, files in os.walk(path):
@@ -50,7 +59,7 @@ find('*.txt', '/path/to/dir')
 
 def aggregate_pixels(pixel_list, radius=1.42):
     """Aggregate neighbouring pixels into a set of sources. Two
-    neighbours are found if there distance is smaller than a given
+    neighbours are found if their distance is smaller than a given
     radius (in pixels).
 
     :param pixel_list: A list of pixel position as returned by a
@@ -65,6 +74,9 @@ def aggregate_pixels(pixel_list, radius=1.42):
     """
 
     def get_neighbours(ix, iy, pixel_list, agg_list_ok, radius):
+        """Return the pixels close to the given one which have not been aggregated
+        yet, and the updated list of the aggregated pixels
+        """
         
         _x = pixel_list[0]
         _y = pixel_list[1]
@@ -252,6 +264,8 @@ def correct_bad_frames_vector(bad_frames_vector, dimz):
 
     :param bad_frames_vector: The vector of indexes to correct
     :param dimz: Dimension of the cube along the 3rd axis.
+
+    :return: List of the indexes which are between 0 and dimz - 1.
     """
     if (bad_frames_vector is None
         or np.size(bad_frames_vector) == 0):
@@ -266,6 +280,8 @@ def correct_bad_frames_vector(bad_frames_vector, dimz):
 
 def restore_error_settings(old_settings):
     """Restore old floating point error settings of numpy.
+
+    :param old_settings: Settings returned by np.geterr()
     """
     np.seterr(divide = old_settings["divide"])
     np.seterr(over = old_settings["over"])
@@ -274,7 +290,12 @@ def restore_error_settings(old_settings):
 
 
 def get_cfht_odometer(path):
-    """Return the odometer of a cfht FITS file from its path."""
+    """Return the odometer of a cfht FITS file from its path.
+
+    :param path: Path of the file (e.g. /path/1234567p.fits)
+
+    :return: The odometer number (integer)
+    """
     return int(os.path.splitext(os.path.split(path.strip())[-1])[0][:-1])
 
 
@@ -288,6 +309,8 @@ def sort_image_list(file_list, image_mode, cube=True):
     :param cube: If True, image list is considered as a cube
       list. Headers are used to get the right order based on step
       number instead of file path (default True).
+
+    :return: Sorted list, or None if the list contains no FITS or HDF5 file.
     """
 
     file_list = [path for path in file_list if
@@ -312,6 +335,8 @@ def sort_image_list(file_list, image_mode, cube=True):
 
 
     # get changing column
+    # # the numbers of the paths are placed in columns. The index of the image is
+    # # in the column which changes the most.
     test = np.sum(file_keys == file_keys[0,:], axis=0)
 
     if np.min(test) > 1:
@@ -354,6 +379,8 @@ def read_instrument_value_from_file(path):
     """Read the instrument value form an hdf5/fits file
 
     :param path: path to an hdf5/fits file.
+
+    :return: Name of the instrument in lower case, or None if it is not defined.
     """
     instrument = None
     if 'hdf' in path:
@@ -373,6 +400,11 @@ def read_instrument_value_from_file(path):
 
 def convert_camera_parameter(param):
     """Convert camera parameter to an integer value
+
+    :param param: Camera parameter: 'MERGED_DATA' or a value which contains 0,
+      1 or 2 (e.g. 'CAM1').
+
+    :return: 1 or 2, or 0 for the merged data.
     """
     if param == 'MERGED_DATA': return 0
     elif '1' in str(param): return 1

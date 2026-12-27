@@ -14,21 +14,25 @@ ORB Documentation
 .. topic:: Welcome to ORB documentation !
 
    ORB is the kernel module for the whole suite of data reduction and
-   analysis tools for SpIOMM_ and SITELLE_: ORBS, ORCS, OACS, ORUS and IRIS.
+   analysis tools for SpIOMM_ and SITELLE_: ORBS_ (data reduction) and ORCS_
+   (analysis of the spectral cubes). It is also used to simulate instruments, e.g.
+   THÉSÉE.
 
-   .. _SpIOMM: 
+   .. _SpIOMM:
 
    **SpIOMM** (*Spectromètre Imageur de l'Observatoire du Mont Mégantic*) is an astronomical instrument operating at Mont Mégantic_ (Québec, CANADA) designed to obtain the visible spectra of all the objects in a 12 arc minutes field of view.
 
-   .. _SITELLE: 
+   .. _SITELLE:
 
-   **SITELLE** (Spectromètre-Imageur pour l’Étude en Long et en Large des raie d’Émissions) is a larger version of SpIOMM operating at the CFHT_ (Canada-France-Hawaii Telescope, Hawaii, USA). See http://www.cfht.hawaii.edu/Instruments/Sitelle
+   **SITELLE** (Spectromètre-Imageur pour l’Étude en Long et en Large des raies d’Émission) is a larger version of SpIOMM operating at the CFHT_ (Canada-France-Hawaii Telescope, Hawaii, USA). See http://www.cfht.hawaii.edu/Instruments/Sitelle
 
 
-Table of contents
------------------
+Installation
+------------
 
-.. contents::
+The archive and the installation instructions for ORB_ can be found on github:
+
+https://github.com/thomasorb/orb
 
 Getting started
 ---------------
@@ -36,19 +40,22 @@ Getting started
 .. toctree::
    :maxdepth: 2
 
-The archive and the installation instructions for ORB_ can be found on github::
-  
-  https://github.com/thomasorb/orb
+   guide/index
 
-  
-Documentation
--------------
+Code documentation
+------------------
 
 .. toctree::
    :maxdepth: 4
 
    orb
 	      
+
+Tests and benchmarks
+--------------------
+
+The folder :file:`tests` contains a test suite, which also runs the examples of the user
+guide, and a benchmark. See the file :file:`README.md` of the repository.
 
 Indices and tables
 ------------------
@@ -62,4 +69,5 @@ Indices and tables
 .. _CFHT: http://www.cfht.hawaii.edu/
 .. _Python: http://www.python.org/
 .. _ORB: https://github.com/thomasorb/orb
+.. _ORBS: https://github.com/thomasorb/orbs
 .. _ORCS: https://github.com/thomasorb/orcs

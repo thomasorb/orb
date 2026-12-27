@@ -3,6 +3,14 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: spectrum.py
 
+"""Functions related to the spectra: wavelength and wavenumber axes, unit
+conversions, velocities, line shapes (gaussian, sinc, sincgauss...) and
+their flux.
+
+The line shapes accept gvar.GVar values so that the uncertainties are
+propagated.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -124,12 +132,14 @@ def create_nm_axis(n, step, order, corr=1.):
     """Create a regular wavelength axis in nm.
 
     :param n: Number of steps on the axis
-    
+
     :param step: Step size in nm
-    
+
     :param order: Folding order (cannot be 0)
-    
+
     :param corr: (Optional) Coefficient of correction (default 1.)
+
+    :return: Regular axis in nm (long double)
     """
     
     nm_min = get_nm_axis_min(int(n), float(step),
@@ -145,12 +155,14 @@ def create_cm1_axis(n, step, order, corr=1.):
     """Create a regular wavenumber axis in cm-1.
 
     :param n: Number of steps on the axis
-    
+
     :param step: Step size in nm
-    
+
     :param order: Folding order
-    
+
     :param corr: (Optional) Coefficient of correction (default 1.)
+
+    :return: Regular axis in cm-1 (long double)
     """
     cm1_min = get_cm1_axis_min(int(n), float(step),
                                           int(order), corr=float(corr))
@@ -164,12 +176,14 @@ def create_nm_axis_ireg(n, step, order, corr=1.):
     axis in cm-1.
 
     :param n: Number of steps on the axis
-    
+
     :param step: Step size in nm
-    
+
     :param order: Folding order (must be > 0)
-    
+
     :param corr: (Optional) Coefficient of correction (default 1.)
+
+    :return: Irregular axis in nm (decreasing)
     """
     if order > 0:
         return (1. / create_cm1_axis(n, step, order, corr=corr) * 1e7)
@@ -182,12 +196,14 @@ def pix2nm(nm_axis, pix):
      in nm
 
      .. warning:: Slow because of interpolation : using
-       fast_pix2w is much faster.
+       :py:func:`~fast_pix2w` is much faster.
 
      :param nm_axis: Axis in nm
-     
+
      :param pix: Pixel position
-     """  
+
+     :return: Wavelength in nm (NaN outside of the axis)
+     """
      f = interpolate.interp1d(np.arange(nm_axis.shape[0]), nm_axis,
                               bounds_error=False, fill_value=np.nan)
      return f(pix)
@@ -198,11 +214,15 @@ def nm2pix(nm_axis, nm):
      in nm
 
      .. warning:: Slow because of interpolation : using
-       fast_w2pix is much faster.
+       :py:func:`~fast_w2pix` is much faster.
 
      :param nm_axis: Axis in nm
-     
+
      :param nm: Wavelength in nm
+
+     :return: Position in pixels (NaN outside of the axis). If the axis is
+       decreasing, nm must be an array and the result is returned in the
+       reversed order.
      """
      x = np.arange(nm_axis.shape[0])
      inverted = False
@@ -220,6 +240,8 @@ def nm2cm1(nm):
     """Convert a wavelength in nm to a wavenumber in cm-1.
 
     :param nm: wavelength in nm
+
+    :return: Wavenumber in cm-1
     """
     try:
         return 1e7 / np.array(nm).astype(float)
@@ -230,6 +252,8 @@ def cm12nm(cm1):
     """Convert a wavenumber in cm-1 to a wavelength in nm.
 
     :param cm1: wavenumber in cm-1
+
+    :return: Wavelength in nm
     """
     try:
         return 1e7 / np.array(cm1).astype(float)
@@ -237,12 +261,14 @@ def cm12nm(cm1):
         return 1e7 / cm1
 
 def pix2cm1(cm1_axis, pix):
-     """Convert a wavenumber in cm-1 to a pixel position given an axis
+     """Convert a pixel position to a wavenumber in cm-1 given an axis
      in cm-1.
 
      :param cm1_axis: Axis in cm-1
-     
+
      :param pix: Pixel position
+
+     :return: Wavenumber in cm-1 (NaN outside of the axis)
      """
      f = interpolate.interp1d(np.arange(cm1_axis.shape[0]), cm1_axis,
                               bounds_error=False, fill_value=np.nan)
@@ -254,8 +280,10 @@ def cm12pix(cm1_axis, cm1):
      in cm-1.
 
      :param cm1_axis: Axis in cm-1
-     
+
      :param cm1: Wavenumber in cm-1
+
+     :return: Position in pixels (NaN outside of the axis)
      """
      f = interpolate.interp1d(cm1_axis, np.arange(cm1_axis.shape[0]),
                               bounds_error=False, fill_value=np.nan)
@@ -263,23 +291,27 @@ def cm12pix(cm1_axis, cm1):
 
 def fwhm_nm2cm1(fwhm_nm, nm):
     """Convert a FWHM in nm to a FWHM in cm-1.
-    
+
     The central wavelength in nm of the line must also be given
 
     :param fwhm_nm: FWHM in nm
-    
+
     :param nm: Wavelength in nm where the FWHM is evaluated
+
+    :return: FWHM in cm-1
     """
     return 1e7 * fwhm_nm / nm**2.
 
 def fwhm_cm12nm(fwhm_cm1, cm1):
     """Convert a FWHM in cm-1 to a FWHM in nm.
-    
+
     The central wavelength in cm-1 of the line must also be given
 
     :param fwhm_cm1: FWHM in cm-1
-    
-    :param cm1: Wavelength in cm-1 where the FWHM is evaluated
+
+    :param cm1: Wavenumber in cm-1 where the FWHM is evaluated
+
+    :return: FWHM in nm
     """
     return 1e7 * fwhm_cm1 / cm1**2.
 
@@ -288,6 +320,8 @@ def velocity_relativistic2classic(vel):
     """Convert a relativistic velocity to a classic velocity
 
     :param vel: Relativistic velocity in km/s
+
+    :return: Classic velocity in km/s
     """
     line = 1
     shift = line_shift(vel, line, wavenumber=False, relativistic=True)
@@ -298,6 +332,8 @@ def velocity_classic2relativistic(vel):
     """Convert a classic velocity to a relativistic velocity
 
     :param vel: Classic velocity in km/s
+
+    :return: Relativistic velocity in km/s
     """
     line = 1
     shift = line_shift(vel, line, wavenumber=False, relativistic=False)
@@ -305,19 +341,23 @@ def velocity_classic2relativistic(vel):
         line + shift, line, wavenumber=False, relativistic=True)
 
 def compute_radial_velocity(line, rest_line, wavenumber=False, relativistic=True):
-    """
-    Return relativistic radial velocity in km.s-1
+    """Return radial velocity in km.s-1
 
     V [km.s-1] = c [km.s-1]* (Lambda^2 / Lambda_0^2 - 1) / (Lambda^2 / Lambda_0^2 + 1)
 
     :param line: Emission line wavelength/wavenumber (can be a numpy
       array)
-    
+
     :param rest_line: Rest-frame wavelength/wavenumber (can be a numpy
       array but must have the same size as line)
 
-    :param wavenumber: (Optional) If True the result is returned in cm-1,
-      else it is returned in nm.
+    :param wavenumber: (Optional) If True line and rest_line are in cm-1,
+      else they are in nm (default False).
+
+    :param relativistic: (Optional) If False the classic formula c * (Lambda
+      - Lambda_0) / Lambda_0 is used (default True).
+
+    :return: Radial velocity in km.s-1
     """
     if wavenumber:
         line = cm12nm(line)
@@ -331,7 +371,7 @@ def compute_radial_velocity(line, rest_line, wavenumber=False, relativistic=True
 
 
 def line_shift(velocity, line, wavenumber=False, relativistic=True):
-    """Return the line shift (in nm or in cm-1) given its relativistic velocity 
+    """Return the line shift (in nm or in cm-1) given its velocity
 
     beta = v / c
 
@@ -345,7 +385,12 @@ def line_shift(velocity, line, wavenumber=False, relativistic=True):
       wavenumber is True, must be in nm otherwise.
 
     :param wavenumber: (Optional) If True the result is returned in cm-1,
-      else it is returned in nm.
+      else it is returned in nm (default False).
+
+    :param relativistic: (Optional) If False the classic formula lambda_0 *
+      beta is used (default True).
+
+    :return: Shift to add to the position of the line.
     """
     if wavenumber:
         line = cm12nm(line)
@@ -395,7 +440,7 @@ def compute_line_fwhm(step_nb, step, order, apod_coeff=1., corr=1.,
 def compute_line_fwhm_pix(oversampling_ratio=1.):
     """Return the expected FWHM of an unapodized sinc line in pixels.
 
-    :oversampling_ratio: Ratio of the real number of steps of the
+    :param oversampling_ratio: (Optional) Ratio of the real number of steps of the
       spectrum vs step_nb (must be > 1.) For a two sided interferogram
       the oversampling ratio is 2.
     """
@@ -467,16 +512,20 @@ def compute_resolution(step_nb, step, order, corr=1, sigma=None):
     
 def theta2corr(theta):
     """Convert the incident angle to a correction coefficient.
-    
+
     :param theta: Incident angle in degrees
+
+    :return: Correction coefficient (1 / cos(theta))
     """
     return 1./np.cos(np.deg2rad(theta))
     
 
 def corr2theta(corr):
     """Convert the correction coefficient to an incident angle.
-    
+
     :param corr: Correction coefficient
+
+    :return: Incident angle in degrees
     """
     if np.all(corr >= 1):
         return np.rad2deg(np.arccos(1./corr))
@@ -560,11 +609,13 @@ def sinc1d_complex(x, h, a, dx, fwhm):
 
     :param x: 1D array of float64 giving the positions where the
       function is evaluated
-    
+
     :param h: Height
     :param a: Amplitude
     :param dx: Position of the center
     :param fwhm: FWHM of the sinc
+
+    :return: A tuple (real part, imaginary part)
     """
     width = gvar.fabs(fwhm) / orb.constants.FWHM_SINC_COEFF
     width /= np.pi
@@ -583,7 +634,7 @@ def mertz1d(x, h, a, dx, fwhm, ratio):
 
     :param x: 1D array of float64 giving the positions where the
       function is evaluated
-    
+
     :param h: Height
     :param a: Amplitude
     :param dx: Position of the center
@@ -591,6 +642,8 @@ def mertz1d(x, h, a, dx, fwhm, ratio):
 
     :param ratio: Ratio of the shortest side over the longest side of
       the interferogram
+
+    :return: A tuple (real part, imaginary part)
     """
     width = gvar.fabs(fwhm) / orb.constants.FWHM_SINC_COEFF
     width /= np.pi
@@ -609,12 +662,14 @@ def sinc1d_phased(x, h, a, dx, fwhm, alpha):
 
     :param x: 1D array of float64 giving the positions where the
       function is evaluated
-    
+
     :param h: Height
     :param a: Amplitude
     :param dx: Position of the center
     :param fwhm: FWHM of the sinc
     :param alpha: Mixing coefficient (in radians).
+
+    :return: Vector of the same size as x
     """
     if np.all(np.isclose(gvar.mean(alpha), 0)):
         return sinc1d(x, h, a, dx, fwhm)
@@ -639,8 +694,8 @@ def sincgauss1d(x, h, a, dx, fwhm, sigma):
     If sigma == 0 returns a pure sinc.
 
     :param x: 1D array of float64 giving the positions where the
-    sinc is evaluated
-    
+      sinc is evaluated
+
     :param h: Height
     :param a: Amplitude
     :param dx: Position of the center
@@ -680,12 +735,16 @@ def sincgauss1d_complex_erf(x, h, a, dx, fwhm, sigma):
 
     :param x: 1D array of float64 giving the positions where the
       function is evaluated
-    
+
     :param h: Height
     :param a: Amplitude
     :param dx: Position of the center
     :param fwhm: FWHM of the sinc
     :param sigma: Sigma of the gaussian.
+
+    :return: Complex vector
+
+    .. warning:: h and a are not used: the function has always a null height and an amplitude of 1.
     """
     width = abs(fwhm) / orb.constants.FWHM_SINC_COEFF
     width /= np.pi ###
@@ -710,12 +769,14 @@ def sincgauss1d_complex(x, h, a, dx, fwhm, sigma):
 
     :param x: 1D array of float64 giving the positions where the
       function is evaluated
-    
+
     :param h: Height
     :param a: Amplitude
     :param dx: Position of the center
     :param fwhm: FWHM of the sinc
     :param sigma: Sigma of the gaussian.
+
+    :return: A tuple (real part, imaginary part)
     """
     if np.size(sigma) > 1:
         if np.any(sigma != sigma[0]):
@@ -729,6 +790,8 @@ def sincgauss1d_complex(x, h, a, dx, fwhm, sigma):
     broadening_ratio = np.fabs(sigma / fwhm)
     max_broadening_ratio = gvar.mean(broadening_ratio) + gvar.sdev(broadening_ratio)
 
+    # # limit cases: a pure sinc is used when the broadening is negligible and a
+    # # pure gaussian when the sinc is negligible
     if broadening_ratio < 1e-2:
         return sinc1d_complex(x, h, a, dx, fwhm)
 
@@ -756,13 +819,15 @@ def sincgauss1d_phased(x, h, a, dx, fwhm, sigma, alpha):
 
     :param x: 1D array of float64 giving the positions where the
       function is evaluated
-    
+
     :param h: Height
     :param a: Amplitude
     :param dx: Position of the center
     :param fwhm: FWHM of the sinc
     :param sigma: Sigma of the gaussian.
     :param alpha: Mixing coefficient (in radians).
+
+    :return: Vector of the same size as x
     """
     if np.all(np.isclose(gvar.mean(alpha), 0)):
         return sincgauss1d(x, h, a, dx, fwhm, sigma)
@@ -778,6 +843,8 @@ def gaussian1d_flux(a, fwhm):
 
     :param a: Amplitude
     :param fwhm: FWHM
+
+    :return: Flux (in the unit of the amplitude times the unit of the fwhm)
     """
     width = fwhm / orb.constants.FWHM_COEFF
     return a * gvar.fabs(math.sqrt(2*math.pi) * width)
@@ -787,6 +854,8 @@ def sinc1d_flux(a, fwhm):
 
     :param a: Amplitude
     :param fwhm: FWHM
+
+    :return: Flux (in the unit of the amplitude times the unit of the fwhm)
     """
     width = fwhm / orb.constants.FWHM_SINC_COEFF
     return a * gvar.fabs(width)
@@ -796,9 +865,14 @@ def sincgauss1d_flux(a, fwhm, sigma):
     parameter sigma.
 
     :param a: Amplitude
+
     :param fwhm: FWHM of the sinc
-    :param sigma: Sigma of the gaussian
-    :param no_err: (Optional) No error is returned (default False)
+
+    :param sigma: Sigma of the gaussian (same unit as the fwhm)
+
+    :return: Flux (in the unit of the amplitude times the unit of the
+      fwhm). The uncertainty is computed if the parameters are gvar.GVar
+      instances.
     """
     if np.all(np.isnan(gvar.mean(sigma))) or np.all(np.isclose(gvar.mean(sigma), 0)):
         return sinc1d_flux(a, fwhm)
@@ -807,6 +881,7 @@ def sincgauss1d_flux(a, fwhm, sigma):
     width /= math.pi
 
     def compute_flux(ia, isig, iwid):
+        """Flux for one set of parameters, computed with gvar functions"""
         idia = orb.cgvar.dawsni(isig / (math.sqrt(2) * iwid))
         expa2 = gvar.exp(isig**2./2./iwid**2.)
         if not np.isclose(gvar.mean(idia),0):
@@ -814,6 +889,8 @@ def sincgauss1d_flux(a, fwhm, sigma):
         else: return gvar.gvar(np.inf, np.inf)
 
 
+    # # fast formula for simple floats. A TypeError is raised if one of the
+    # # parameters is a gvar.GVar instance.
     try:
         _A = sigma / (np.sqrt(2) * width)
         dia = special.dawsn(1j*_A)
@@ -834,10 +911,12 @@ def fast_w2pix(w, axis_min, axis_step):
     """Fast conversion of wavelength/wavenumber to pixel
 
     :param w: wavelength/wavenumber
-    
+
     :param axis_min: min axis wavelength/wavenumber
-    
+
     :param axis_step: axis step size in wavelength/wavenumber
+
+    :return: Absolute distance to the start of the axis in pixels
     """
     w_ = (w - axis_min)
     if np.any(gvar.sdev(w_) != 0.):
@@ -849,10 +928,12 @@ def fast_pix2w(pix, axis_min, axis_step):
     """Fast conversion of pixel to wavelength/wavenumber
 
     :param pix: position along axis in pixels
-    
+
     :param axis_min: min axis wavelength/wavenumber
-    
+
     :param axis_step: axis step size in wavelength/wavenumber
+
+    :return: Wavelength/wavenumber
     """
     return pix * axis_step + axis_min
 
@@ -879,6 +960,8 @@ def phase_shift_cm1_axis(step_nb, step, order, nm_laser_obs, nm_laser):
     :param order: Folding order
     :param nm_laser_obs: Observed calibration laser wavelength (in nm)
     :param nm_laser: Calibration laser wavelength (in nm)
+
+    :return: Shift in channels
     """
     corr = nm_laser_obs / nm_laser
     cm1_min_corr = get_cm1_axis_min(int(step_nb), float(step),
@@ -900,6 +983,8 @@ def guess_snr(calib_spectrum, flambda, exp_time):
     :param flambda: Calibration FLAMBDA
 
     :param exp_time: Exposure time by step
+
+    :return: Rough estimate of the SNR of the highest channel. Only the photon noise is considered.
     """
     int_time = calib_spectrum.shape[0] * exp_time # total integration time in s
     spec_counts = calib_spectrum / flambda * int_time
@@ -911,9 +996,9 @@ def amp_ratio_from_flux_ratio(line0_cm1, line1_cm1, flux_ratio):
     """Return the amplitude ratio (amp(line0) / amp(line1)) from the flux
         ratio (at constant fwhm and broadening).
 
-    :param line0: Wavenumber of the line 0 (in cm-1).
+    :param line0_cm1: Wavenumber of the line 0 (in cm-1).
 
-    :param line1: Wavenumber of the line 1 (in cm-1).
+    :param line1_cm1: Wavenumber of the line 1 (in cm-1).
 
     :param flux_ratio: Flux ratio: flux(line0) / flux(line1).
 

@@ -67,8 +67,16 @@ import copy
 #### CLASS Frame2D ##############################
 #################################################
 class Frame2D(orb.core.WCSData):
+    """Basic class for a 2D image with a WCS."""
 
     def __init__(self, *args, **kwargs):
+        """Init class. The parameters are the parameters of
+        :py:class:`orb.core.WCSData`. The data must have exactly 2 dimensions.
+
+        :param args: Args of :py:class:`orb.core.WCSData`.
+
+        :param kwargs: Kwargs of :py:class:`orb.core.WCSData`.
+        """
         
         orb.core.WCSData.__init__(self, *args, **kwargs)
 
@@ -142,7 +150,7 @@ class Frame2D(orb.core.WCSData):
 
         :param wcs: if True, display wcs coordinates. Else, pixel coordinates are shown.
 
-        :params kwargs: other kwargs of orb.utils.graph.imshow()
+        :param kwargs: other kwargs of orb.utils.graph.imshow()
         """
         if wcs:
             wcs = self.get_wcs()
@@ -155,6 +163,14 @@ class Frame2D(orb.core.WCSData):
 #################################################
 
 class Image(Frame2D):
+    """Image which contains stars: detection, photometry, astrometrical
+    registration and alignment.
+
+    The fitted star profile is defined by the parameter profile_name
+    (only 'gaussian' works, 'moffat' raises an exception at init) and the FWHM guess by the parameter
+    fwhm_arc. Their default values are read in the instrument configuration
+    file.
+    """
 
     FIT_TOL = 1e-2
     REDUCED_CHISQ_LIMIT = 1.5
@@ -163,6 +179,12 @@ class Image(Frame2D):
     profiles = ['moffat', 'gaussian']
     
     def __init__(self, data, **kwargs):
+        """Init class.
+
+        :param data: Image (2D array) or path to an image.
+
+        :param kwargs: Kwargs of :py:class:`orb.core.WCSData`.
+        """
         
         Frame2D.__init__(self, data, **kwargs)
 
@@ -209,9 +231,14 @@ class Image(Frame2D):
         logging.debug('fwhm reset to {} arcseconds, i.e. {} pixels'.format(self.params.fwhm_arc, self.get_fwhm_pix()))
 
     def get_fwhm_pix(self):
+        """Return the FWHM of the stars in pixels"""
         return self.arc2pix(self.params.fwhm_arc)
 
     def get_box_size(self):
+        """Return the size in pixels of the box used to fit a star. It is an odd
+        number proportional to the FWHM (see BOX_SIZE_COEFF in the instrument
+        configuration file).
+        """
         box_size = int(np.ceil(self.config.BOX_SIZE_COEFF *  self.get_fwhm_pix()))
         box_size += int(~box_size%2) # make it odd
         return box_size
@@ -286,7 +313,7 @@ class Image(Frame2D):
           sitelle/spiomm) the field of view must be set in arcminutes
           (default None).
 
-        :param fov: (Optional) If the instrument is unknown (not
+        :param wcs_rotation: (Optional) If the instrument is unknown (not
           sitelle/spiomm) the wcs_rotation must be set in degrees
           (default None).
         
@@ -325,6 +352,13 @@ class Image(Frame2D):
 
         :param return_radec: if true, radec coordinates are retruned
           instead of image coordinates (pixel position).
+
+        :param optimize: (Optional) If True, the position is moved to the
+          brightest pixel in a small box around the computed position (default
+          True).
+
+        :return: The position (x, y) in pixels, or [ra, dec] in degrees if
+          return_radec is True. The proper motion is taken into account.
         """
         OPTIMIZE_BOX_SIZE = 15
         object_found = False
@@ -382,7 +416,11 @@ class Image(Frame2D):
             
 
     def load_fit_results(self, fit_results_path=None):
-        """Load a file containing the fit results"""
+        """Load a file containing the fit results
+
+        :param fit_results_path: (Optional) Path to the file. If None the
+          default path is used (default None).
+        """
         if fit_results_path is None:
             fit_results_path = self._get_fit_results_path()
         self.fit_results.load_stars_params(fit_results_path)
@@ -402,6 +440,12 @@ class Image(Frame2D):
         
     def get_stars_from_catalog(self, max_stars=5000):
         """Return star positions, corrected for proper motion from Gaia DR3
+
+        :param max_stars: (Optional) Maximum number of stars returned by the
+          catalog (default 5000).
+
+        :return: A pandas.DataFrame with the columns x, y, ra and dec. Only the
+          stars which are in the image are kept.
         """
 
         cat = self.query_gaia(as_pandas=True, max_stars=max_stars)
@@ -455,15 +499,28 @@ class Image(Frame2D):
           for any alignment process). this is also the number of stars
           returned (sorted by intensity)
 
+        :param max_roundness: (Optional) Maximum roundness of the stars
+          (absolute value of roundness2 in photutils.DAOStarFinder, 0 for a
+          round star) (default 0.5).
+
+        :param max_radius_coeff: (Optional) Maximum distance of the stars from
+          the center, as a ratio of the half size of the image. Prevents from
+          using distorted stars (default 1.3).
+
         :param path: (Optional) Path to the output star list file. If
           None, nothing is written.
 
         :param saturation_threshold: (Optional) reject stars higher
           than this threshold. Can be a float, False or None. If
-          False: saturation_threshold is set to 99.9th percentile. If
-          None (default) it is set to 0.45 * 99.9th percentile to
+          False: saturation_threshold is set to 99.999th percentile. If
+          None (default) it is set to 0.45 * 99.999th percentile to
           avoid selecting stars which will saturate at ZPD.
 
+        :param filter_background: (Optional) If True, the background is filtered
+          before the detection (default False).
+
+        :return: A tuple (sources, mean FWHM in pixels) where sources is the
+          pandas.DataFrame returned by :py:meth:`~orb.image.Image.fit_stars`.
         """
         DETECT_THRESHOLD = 5
         FWHM_STARS_NB = 30
@@ -543,10 +600,15 @@ class Image(Frame2D):
         Based on photutils.
 
         :param star_list: May be an array (n, 2) or a path to a star
-        list file created with detect_stars()
+          list file created with detect_stars()
 
         :param aper_coeff: (Optional) Aperture coefficient (default
           3.) Aperture = aper_coeff * fwhm.
+        :param silent: (Optional) Not used (default False).
+
+        :return: An astropy table with one row by star. The columns flux and
+          flux_err (counts/s) are added only if the parameter EXPTIME is
+          defined.
         """
         C_AP = aper_coeff # Aperture coefficient
         C_IN = C_AP + 1. # Inner radius coefficient of the bckg annulus
@@ -562,6 +624,8 @@ class Image(Frame2D):
                                              r_out=C_OUT * self.get_fwhm_pix())
 
         ann_masks = aper_ann.to_mask(method='center')
+        # the background is estimated from the pixels around the star. The size of
+        # the annulus depends on the size of the aperture.
         ann_medians = list()
         for imask in ann_masks:
             ivalues = imask.multiply(self.data.T)            
@@ -607,17 +671,24 @@ class Image(Frame2D):
         Optionally (if return_error_maps set to True or
         return_error_spl set to True) 2 distortion maps used to refine
         a calculated SIP distortion model are returned.
-        
+
         Precise RA/DEC positions of the stars in the field are
         recorded from a catalog of the VIZIER server.
 
         Using the real position of the same stars in the frame, WCS
         transformation parameters are optimized va a SIP model.
-        
+
         :param max_stars_detect: (Optional) Number of detected stars
           in the frame for the initial wcs parameters (default 60).
 
+        :param max_roundness: (Optional) Maximum roundness of the detected
+          stars, see :py:meth:`~orb.image.Image.detect_stars` (default 0.5).
+
         :param max_radius_coeff: (Optional) Maximum radius to detect stars.
+
+        :param saturation_threshold: (Optional) Stars brighter than this
+          threshold are rejected, see
+          :py:meth:`~orb.image.Image.detect_stars` (default False).
 
         :param nsteps: (Optional) Number of refinement steps (default 7).
 
@@ -625,8 +696,19 @@ class Image(Frame2D):
           3). compute_distortion must be True for this parameter to be
           used.
 
+        :param rrange: (Optional) Rotation angles tried to match the stars with
+          the catalog: a tuple with the range of the first step and the range of
+          the last one, in degrees. If None, set to (6, 1) (default None).
+
+        :param xyrange: (Optional) Same as rrange for the displacement along x
+          and y, in pixels. If None, set to (500, 50) (default None).
+
         :param return_fit_params: (Optional) If True return final fit
           parameters instead of wcs (default False).
+
+        :param skip_registration: (Optional) If True, the initial WCS is
+          considered as good: only the distortion and the precision are computed
+          (default False).
 
         :param compute_distortion: (Optional) If True, optical
           distortion (SIP) are computed. Note that a frame with a lot
@@ -652,6 +734,10 @@ class Image(Frame2D):
         :param fwhm_arc: (Optional) must be set if sl_cat_deg is
           not None.
 
+        :param filter_background: (Optional) If True, the background of the image
+          is filtered during the registration. The original data is restored at
+          the end (default True).
+
         :param fwhm_limit_factor: (Optional) Limit on the distance of
           the stars used during distorsion computation in proportion
           of the FWHM (default 3).
@@ -660,11 +746,37 @@ class Image(Frame2D):
           giving the projection point of the fitted wcs (useful only
           in the case when compute_distorsion is set to True, default
           None).
-        """        
+
+        :param photutils: (Optional) If True, the stars are fitted with
+          :py:func:`orb.utils.astrometry.photutils_fit_stars` when the distortion
+          and the precision are computed (default False).
+
+        :return: The WCS, or (WCS, dxmap, dymap) if return_error_maps or
+          return_error_spl is True, or the fit parameters of the stars if
+          return_fit_params is True. In all the cases, the internal WCS is
+          updated.
+        """
         def get_filtered_params(fit_params, snr_min=None,
                                 dist_min=1e9,
                                 param='star_list',
                                 return_index=False):
+            """Return the fit parameters of the stars which are bright enough and close
+            enough to their expected position.
+
+            :param fit_params: Results of the fit (pandas.DataFrame)
+
+            :param snr_min: (Optional) Minimum SNR. If None the median SNR is used,
+              between 5 and 10 (default None).
+
+            :param dist_min: (Optional) Maximum distance to the expected position
+              (default 1e9).
+
+            :param param: (Optional) Name of the returned column, or 'star_list' to
+              get the positions (default 'star_list').
+
+            :param return_index: (Optional) If True the indexes of the stars are also
+              returned (default False).
+            """
 
             if param == 'star_list':
                 param_list = orb.utils.astrometry.df2list(fit_params)
@@ -973,14 +1085,14 @@ class Image(Frame2D):
 
 
     def fit_stars(self, star_list, **kwargs):
-        """
-        Fit stars in one frame.
+        """Fit stars in one frame.
 
         This function is basically a wrapper around
+
         :meth:`orb.utils.astrometry.fit_stars_in_frame`.
 
         .. note:: 2 fitting modes are possible::
-        
+
             * Individual fit mode [multi_fit=False]
             * Multi fit mode [multi_fit=True]
 
@@ -988,20 +1100,22 @@ class Image(Frame2D):
             information.
 
         :param star_list: Path to a list of stars
-          
+
         :param kwargs: Same optional arguments as for
           :meth:`orb.utils.astrometry.fit_stars_in_frame`.
 
         .. warning:: Some optional arguments are taken directly from the
           values computed at the init of the Class. The following
           optional arguments thus cannot be passed::
-          
+
             * profile_name
             * scale
             * fwhm_pix
             * beta
-            * fit_tol          
-        """        
+            * fit_tol
+
+        :return: A pandas.DataFrame with one row by star.
+        """
         frame = np.copy(self.data)
         star_list = orb.utils.astrometry.load_star_list(star_list)
         protected_kwargs =['profile_name', 'scale', 'fwhm_pix', 'beta', 'fit_tol']
@@ -1043,9 +1157,9 @@ class Image(Frame2D):
           brute force pass is done centered on the values of the first
           pass.
 
-        :param correct_distortion: (Optional) If True, a SIP is computed to
-          match stars from frame 2 onto the stars from frame 1. But it
-          needs a lot of stars to run correctly (default False).
+        :param correct_distortion: (Optional) Must be False: the
+          computation of a SIP which matches the stars of frame 2 onto
+          the stars of frame 1 is deprecated (default False).
 
         :param star_list1: (Optional) Path to a list of stars in the
           cube. If given the fwhm_arc must also be set (default None).
@@ -1062,20 +1176,25 @@ class Image(Frame2D):
           dy, dr, da, db, zoom). If aligning camera 2 on camera 1,
           use self.get_initial_alignment_parameters() to set coeffs.
 
+        :param skip_check: (Optional) If True, no exception is raised if the
+          final difference between the star positions is too large (default
+          False).
+
         .. note:: The alignement coefficients are:
-        
+
           * dx : shift along x axis in pixels
-          
+
           * dy : shift along y axis in pixels
-          
+
           * dr : rotation angle between images (the center of rotation
             is the center of the images of the camera 1) in degrees
-            
+
           * da : tip angle between cameras (along x axis) in degrees
-          
+
           * db : tilt angle between cameras (along y axis) in degrees
 
-        .. note:: The process tries to find the stars detected in the camera A in the frame of the camera B. It goes through 2 steps:
+        .. note:: The process tries to find the stars detected in the camera A
+          in the frame of the camera B. It goes through 2 steps:
 
            1. Rough alignment (brute force style) only looking over
               dx, dy. dr is kept to its initial value (init_angle), da
@@ -1088,7 +1207,6 @@ class Image(Frame2D):
           be known within a few degrees. The shift must be known
           within 4 % of the frame size (The latter can be changed
           using the SIZE_COEFF constant)
-
         """
         def print_alignment_coeffs():
             """Print the alignement coefficients."""
@@ -1127,6 +1245,9 @@ class Image(Frame2D):
                 raise Exception('No matching parameters found (fit status {})'.format(fit['status']))
             
         def brute_force_alignment(coeffs, xy_range, r_range):
+            """Update the shift and the rotation of the alignment coefficients with the
+            position of the grid which maximizes the flux of the stars.
+            """
             (coeffs.dx, coeffs.dy, coeffs.dr, guess_matrix) = (
                 orb.utils.astrometry.brute_force_guess(
                     image2.data.astype(np.float64), star_list1,
@@ -1400,6 +1521,32 @@ class Image(Frame2D):
     def compute_panstarrs_photometry(self, star_number=1000, max_xmatch_radius=10,
                                      max_roundness=0.5, eps=None, 
                                      modulated=False, calibrated=False):
+        """Compare the photometry of the stars of the image with the Pan-STARRS
+        catalog.
+
+        :param star_number: (Optional) Number of stars to detect (default
+          1000).
+
+        :param max_xmatch_radius: (Optional) Maximum distance in pixels between a
+          star and its counterpart in the catalog (default 10).
+
+        :param max_roundness: (Optional) Maximum roundness of the stars, see
+          :py:meth:`~orb.image.Image.detect_stars` (default 0.5).
+
+        :param eps: (Optional) Flux correction factor or vector, see
+          :py:meth:`orb.photometry.Photometry.compute_flambda` (default None).
+
+        :param modulated: (Optional) If True, the modulation efficiency is taken
+          into account (default False).
+
+        :param calibrated: (Optional) If True, the image is considered to be
+          already calibrated in erg/cm2/s/A (default False).
+
+        :return: A pandas.DataFrame: fit results of the matched stars with their
+          flux in erg/cm2/s/A (aperture_erg, flux_erg), their AB magnitude
+          (aperture_mag, flux_mag) and their Pan-STARRS magnitudes (PS1_g, PS1_r,
+          PS1_i, PS1_z, PS1_y).
+        """
 
         STEP_NB = 200
         filter_file = orb.core.FilterFile(self.params.filter_name)
@@ -1469,8 +1616,16 @@ class Image(Frame2D):
 #################################################
 
 class StandardImage(Image):
+    """Image of a standard star, used to compute the flux calibration."""
 
     def __init__(self, data, **kwargs):
+        """Init class. The header must contain the keywords OBJECT (name of the
+        standard star), DATE-OBS, EXPTIME and AIRMASS.
+
+        :param data: Image (2D array) or path to an image.
+
+        :param kwargs: Kwargs of :py:class:`~orb.image.Image`.
+        """
 
         Image.__init__(self, data, **kwargs)
 
@@ -1487,7 +1642,11 @@ class StandardImage(Image):
         
     def compute_flux_correction_factor(self):
         """Compute the flux correction factor that can be used by
-        orb.photometry.Photometry.get_flambda()"""
+        orb.photometry.Photometry.get_flambda()
+
+        :return: The ratio of the measured flux of the standard star over its
+          simulated flux.
+        """
 
         std_xy = self.find_object()
         logging.info('Object found at {}'.format(std_xy))

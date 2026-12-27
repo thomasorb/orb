@@ -5,12 +5,27 @@
 [ORB](https://github.com/thomasorb/orb) is the kernel module for the
 whole suite of data reduction and analysis tools for
 [SITELLE](http://www.cfht.hawaii.edu/Instruments/Sitelle):
-[ORBS](https://github.com/thomasorb/orbs),
+[ORBS](https://github.com/thomasorb/orbs) (data reduction) and
+[ORCS](https://github.com/thomasorb/orcs) (analysis of the spectral cubes).
 
-It provides basic access to the data cubes as long as the fitting
-engine of ORCS and numerous utilitary functions for the analysis of
+It provides basic access to the data cubes as well as the fitting
+engine of ORCS and numerous utility functions for the analysis of
 interferometric and spectral data, imaging data, astrometry,
-photometry.
+photometry. It also contains simulation tools, for SITELLE, SpIOMM and THÉSÉE.
+
+A first example, which simulates an interferogram and fits its spectrum:
+
+```python
+import orb.sim
+
+sim = orb.sim.Interferogram(842, 'SN3')
+sim.add_line('Halpha', vel=50, flux=1000)
+sim.add_line('[NII]6584', vel=50, flux=300)
+spectrum = sim.get_interferogram().get_spectrum()
+
+fit = spectrum.fit(['Halpha', '[NII]6584'], pos_def=['1', '1'], pos_cov=[40.])
+print(fit)
+```
 
 
 ## Documentation
@@ -18,6 +33,13 @@ photometry.
 You can find the up-to-date documentation here:
 
 https://orb.readthedocs.io/en/latest/
+
+It contains a user guide and the documentation of the code. To build it from the sources:
+
+```bash
+pip install -r docs/requirements-docs.txt
+sphinx-build docs docs/_build/html
+```
 
 
 ## installation instructions with Anaconda (should work on Linux and Mac OSX, Windows is not supported anymore)
@@ -125,7 +147,7 @@ sudo apt install build-essential
 
 ### Check the version of the packages
 
-- [Here](docs/orb3-ver.txt) is a list of all the versions of the packages on a working installation ([docs/orbs3/ver.txt](docs/orb3-ver.txt)). Higher versions generally work but not in some cases.
+- [Here](docs/orb3-ver.txt) is a list of all the versions of the packages on a working installation ([docs/orb3-ver.txt](docs/orb3-ver.txt)). Higher versions generally work but not in some cases.
 
 - These packages are known to raise exceptions when using the latest version. After uninstalling them you can install them again in a working version using the following:
 ```bash
@@ -144,7 +166,7 @@ conda env export -n orb3 > orb3.yml
 
 ## Tests and benchmarks
 
-The folder `tests` contains a test suite which checks the numerical results of ORB against reference values (stored in `tests/reference`) and a benchmark of the core functions:
+The folder `tests` contains a test suite which checks the numerical results of ORB against reference values (stored in `tests/reference`) and runs the examples of the user guide. It also contains a benchmark of the core functions:
 
 ```bash
 pip install pytest

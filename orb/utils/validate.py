@@ -1,4 +1,11 @@
 
+"""Validation of the type, the shape and the length of the objects.
+
+When a test fails, the functions raise an
+:py:class:`orb.utils.err.ValidationError` or return False depending on the
+value of the option raise_exception.
+"""
+
 #!/usr/bin/python
 # *-* coding: utf-8 *-*
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
@@ -28,8 +35,12 @@ import logging
 
 def is_ndarray(obj, raise_exception=True, object_name='object'):
     """Check if object is a numpy.ndarray
+
     :param obj: object to validate
     :param raise_exception: If True raise an exception else raise a debug.
+    :param object_name: (Optional) Name used in the error message (default 'object')
+
+    :return: True if the object is valid
     """
     err_msg = '{} is not a numpy.ndarray'.format(object_name)
     if not isinstance(obj, np.ndarray):
@@ -42,9 +53,13 @@ def is_ndarray(obj, raise_exception=True, object_name='object'):
 
 def has_dtype(obj, dtype, raise_exception=True, object_name='object'):
     """Check if object is a numpy.ndarray of the correct type
+
     :param obj: object to validate
     :param dtype: array dtype
     :param raise_exception: If True raise an exception else raise a debug.
+    :param object_name: (Optional) Name used in the error message (default 'object')
+
+    :return: True if the object is valid
     """
     def err_msg(obj_type):
         return '{} has type {} but should have type {}'.format(
@@ -66,6 +81,9 @@ def is_xdarray(obj, ndim, raise_exception=True, object_name='object'):
     :param obj: object to validate
     :param ndim: number of dimensions
     :param raise_exception: If True raise an exception else raise a debug.
+    :param object_name: (Optional) Name used in the error message (default 'object')
+
+    :return: True if the object is valid
     """
     ndim = int(ndim)
     if ndim < 0: raise orb.utils.err.ValidationError('ndim must be positive')
@@ -85,29 +103,48 @@ def is_xdarray(obj, ndim, raise_exception=True, object_name='object'):
     
 def is_1darray(obj, raise_exception=True, object_name='object'):
     """Check if object is a 1d numpy.ndarray
+
     :param obj: object to validate
     :param raise_exception: If True raise an exception else raise a debug.
+    :param object_name: (Optional) Name used in the error message (default 'object')
+
+    :return: True if the object is valid
     """
     return is_xdarray(obj, 1, raise_exception=raise_exception, object_name=object_name)
 
 def is_2darray(obj, raise_exception=True, object_name='object'):
     """Check if object is a 2d numpy.ndarray
+
     :param obj: object to validate
     :param raise_exception: If True raise an exception else raise a debug.
+    :param object_name: (Optional) Name used in the error message (default 'object')
+
+    :return: True if the object is valid
     """
     return is_xdarray(obj, 2, raise_exception=raise_exception, object_name=object_name)
 
 def is_3darray(obj, raise_exception=True, object_name='object'):
     """Check if object is a 3d numpy.ndarray
+
     :param obj: object to validate
     :param raise_exception: If True raise an exception else raise a debug.
+    :param object_name: (Optional) Name used in the error message (default 'object')
+
+    :return: True if the object is valid
     """
     return is_xdarray(obj, 3, raise_exception=raise_exception, object_name=object_name)
 
 def have_same_shape(objs, raise_exception=True, object_name='arrays'):
     """Check if all numpy.ndarrays have the same shape
-    :param obj: list of objects to validate
+
+    :param objs: list of objects to validate
     :param raise_exception: If True raise an exception else raise a debug.
+    :param object_name: (Optional) Name used in the error message (default 'arrays')
+
+    :return: True if the objects are valid
+
+    .. note:: If raise_exception is False, the test stops at the first object
+      which is not an array and True is returned.
     """
     err_msg = 'all {} do not have the same shape'.format(object_name)
     if isinstance(objs, list) or isinstance(objs, tuple):
@@ -158,6 +195,9 @@ def is_iterable(obj, raise_exception=True, object_name='object'):
 
     :param obj: Object to check
     :param raise_exception: If True raise an exception else raise a debug.
+    :param object_name: (Optional) Name used in the error message (default 'object')
+
+    :return: True if the object is valid
     """
     err_msg = '{} must be a tuple or a list'.format(object_name)
     if not isinstance(obj, list) and not isinstance(obj, tuple):
@@ -170,9 +210,13 @@ def is_iterable(obj, raise_exception=True, object_name='object'):
 
 def has_len(obj, length, raise_exception=True, object_name='object'):
     """Check if object is 1d and if its length is correct
+
     :param obj: Object to check
     :param raise_exception: If True raise an exception else raise a debug.
+    :param object_name: (Optional) Name used in the error message (default 'object')
     :param length: length of the object
+
+    :return: True if the object is valid
     """
     err_msg = '{} must have length: {}'.format(object_name, length)
     length = int(length)

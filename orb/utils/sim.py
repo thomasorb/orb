@@ -3,6 +3,8 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: sim.py
 
+"""Low level functions used by the simulations."""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -30,20 +32,13 @@ import orb.utils.spectrum
 import orb.constants
 
 def emccd_gain(real_counts, gain):
-    """
-    Simulate stochastic EMCCD multiplication gain.
+    """Simulate stochastic EMCCD multiplication gain (gamma distribution).
 
-    Parameters
-    ----------
-    real_counts : array_like or int
-        Number of input electrons (>= 0).
-    gain : float
-        Mean EM gain (>= 1 typically).
+    :param real_counts: Number of input electrons (>= 0). Array or int.
 
-    Returns
-    -------
-    observed_counts : ndarray
-        Output electrons after stochastic multiplication.
+    :param gain: Mean EM gain (>= 1 typically).
+
+    :return: Output electrons after stochastic multiplication (numpy.ndarray).
     """
     real_counts = np.asarray(real_counts)
 
@@ -63,8 +58,7 @@ def emccd_gain(real_counts, gain):
 
 
 def line_interf(sigma, step_nb, phi=0, symm=False, jitter=0.):
-    """
-    Simulate a simple line interferogram (a cosine)
+    """Simulate a simple line interferogram (a cosine)
 
     ZPD is on the first sample of the returned interferogram.
 
@@ -80,6 +74,8 @@ def line_interf(sigma, step_nb, phi=0, symm=False, jitter=0.):
 
     :param jitter: (Optional) Std of an OPD jitter. Must be a float
       between 0 and 1 (jitter distribution is normal, default 0.).
+
+    :return: A numpy.ndarray with values between 0 and 1
     """
     RANDNB = 10000
     
@@ -109,18 +105,22 @@ def line_interf(sigma, step_nb, phi=0, symm=False, jitter=0.):
         return a
 
 def fft(interf, zp_coeff=2, apod=None, phase=None):
-    """
-    Basic Fourier Transform with zero-padding.
+    """Basic Fourier Transform with zero-padding.
 
     Useful to compute a quick assumption-less FFT.
 
     ZPD is assumed to be on the first sample of the interferogram
-    
+
     :param interf: interferogram
 
     :param zp_coeff: Zero-padding coefficient (2 by default)
 
-    :param apod: Apodization function
+    :param apod: Must be None: the apodization does not work anymore
+      (default None).
+
+    :param phase: (Optional) Phase vector in radians, added to the phase of
+      the spectrum. It is interpolated on the size of the spectrum (default
+      None).
 
     :return: axis, complex interferogram FFT
     """

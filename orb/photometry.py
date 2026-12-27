@@ -3,6 +3,12 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: photometry.py
 
+"""Photometry of the instruments: flux to counts conversion given the
+transmission of the atmosphere, the telescope, the optics, the filters and
+the quantum efficiency of the cameras, and simulation of the spectrum of a
+standard star.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -37,11 +43,29 @@ import scipy.optimize
 #### CLASS Photometry ###########################
 #################################################
 class Photometry(object):
+    """Model of the transmission of the whole system (atmosphere, telescope,
+    optics, filter, detector), used to convert a flux in erg/cm2/s/A to a
+    number of counts.
+
+    The different elements are described in the instrument configuration
+    file.
+    """
 
     STEP_NB = 2000
     transmission_terms = ['atmosphere', 'mirror', 'optics', 'filter', 'telescope']
     cameras = [0,1,2]
     def __init__(self, filter_name, camera_index, instrument='sitelle', airmass=1):
+        """Init class.
+
+        :param filter_name: Name of the filter
+
+        :param camera_index: Index of the camera: 1, 2 or 0 for both cameras
+          merged
+
+        :param instrument: (Optional) Instrument name (default 'sitelle')
+
+        :param airmass: (Optional) Airmass (default 1)
+        """
         self.tools = orb.core.Tools(instrument=instrument)
         self.filter_name = filter_name
         if not camera_index in self.cameras:
@@ -62,6 +86,14 @@ class Photometry(object):
                        'filter_file_path':self.filter_file.basic_path}
         
     def get_transmission(self, tterm):
+        """Return the transmission of one element.
+
+        :param tterm: Name of the element: 'atmosphere', 'mirror' (one mirror),
+          'telescope' (two mirrors), 'optics' or 'filter'
+
+        :return: An orb.core.Cm1Vector1d instance. If the data file cannot be
+          loaded the transmission is set to 1, with a warning.
+        """
         if not tterm in self.transmission_terms:
             raise ValueError('tterm must be in {}'.format(self.transmission_terms))
 
@@ -95,6 +127,17 @@ class Photometry(object):
             return neutral_trans
         
     def get_unmodulated_transmission(self, eps=None):
+        """Return the total transmission, detector included but without the
+        modulation efficiency.
+
+        :param eps: (Optional) Flux correction factor (float or
+          orb.core.Cm1Vector1d). The transmission is divided by eps (default
+          None).
+
+        :return: An orb.core.Cm1Vector1d instance. Half of the flux is received
+          by each camera: the transmission is divided by 2 if only one camera is
+          considered.
+        """
         trans = self.get_transmission('atmosphere')
         trans = trans.multiply(self.get_transmission('telescope'))
         trans = trans.multiply(self.get_transmission('optics'))
@@ -114,12 +157,31 @@ class Photometry(object):
         return trans
 
     def get_modulated_transmission(self, eps=None, opd_jitter=None, wf_error=None):
+        """Return the total transmission multiplied by the modulation efficiency.
+
+        :param eps: (Optional) Flux correction factor, see
+          :py:meth:`~orb.photometry.Photometry.get_unmodulated_transmission`
+          (default None).
+
+        :param opd_jitter: (Optional) OPD jitter in nm, see
+          :py:meth:`~orb.photometry.Photometry.get_modulation_efficiency`
+          (default None).
+
+        :param wf_error: (Optional) Wavefront error ratio, see
+          :py:meth:`~orb.photometry.Photometry.get_modulation_efficiency`
+          (default None).
+
+        :return: An orb.core.Cm1Vector1d instance
+        """
         trans = self.get_unmodulated_transmission(eps=eps)
         trans = trans.multiply(self.get_modulation_efficiency(
             opd_jitter=opd_jitter, wf_error=wf_error))
         return trans
     
     def get_qe(self):
+        """Return the quantum efficiency of the camera, or the mean of both cameras
+        if camera_index is 0, as an orb.core.Cm1Vector1d instance.
+        """
         def qe(cam_index):
             return orb.core.Cm1Vector1d(self.tools._get_quantum_efficiency_file_path(cam_index),
                                     params=self.params).project(self.cm1_axis) 
@@ -131,6 +193,9 @@ class Photometry(object):
             return qe(self.camera_index) 
 
     def get_ccd_gain(self):
+        """Return the gain of the camera, or the mean of both cameras if
+        camera_index is 0. Electrons are multiplied by the gain to get counts.
+        """
         if self.camera_index == 0:
             return (self.tools.config['CAM1_GAIN']
                     + self.tools.config['CAM2_GAIN']) / 2.
@@ -158,12 +223,29 @@ class Photometry(object):
         return rt4
     
     def flux2counts(self, flux, modulated=True, eps=None, opd_jitter=None, wf_error=None):
-        """
-        convert a flux in erg/cm2/s/A to a flux in counts/s in both cameras
-        
-        :param flux: Flux must be in erg/cm2/s/A
-        
-        :return: a flux in counts/s
+        """convert a flux in erg/cm2/s/A to a flux in counts/s in both cameras
+
+        :param flux: Flux must be in erg/cm2/s/A. Float (constant flux) or
+          orb.core.Cm1Vector1d instance.
+        :param modulated: (Optional) If True, the modulation efficiency is taken
+          into account: only the modulated flux is returned (default True).
+
+        :param eps: (Optional) Flux correction factor (float or
+          orb.core.Cm1Vector1d), see
+          :py:meth:`~orb.photometry.Photometry.get_unmodulated_transmission`
+          (default None).
+
+        :param opd_jitter: (Optional) OPD jitter in nm, see
+          :py:meth:`~orb.photometry.Photometry.get_modulation_efficiency`
+          (default None).
+
+        :param wf_error: (Optional) Wavefront error ratio, see
+          :py:meth:`~orb.photometry.Photometry.get_modulation_efficiency`
+          (default None).
+
+        :return: a flux in counts/s in each channel
+          (orb.core.Cm1Vector1d), or its mean in the filter if flux is a
+          float.
         """
         if not modulated:
             if opd_jitter is not None or wf_error is not None:
@@ -205,6 +287,8 @@ class Photometry(object):
         # clean vector from parts outside the filter bandwidth 
         filter_trans = self.get_transmission('filter').project(orb.core.Axis(cm1_axis)).data
         bad = (filter_trans < np.nanmax(filter_trans) *0.75) + np.isnan(filter_trans)
+        # these channels are then replaced by an extrapolation of the others to
+        # avoid border effects
         flux.data[bad] = np.nan
         flux.data = orb.utils.vector.correct_vector_basic(flux.data)
         
@@ -220,6 +304,15 @@ class Photometry(object):
         cube.SpectralCube.compute_flux_calibration() or
         image.StandardImage.compute_flux_correction_factor() and
         fft.StandardSpectrum.compute_flux_correction_vector().
+
+        :param cm1_axis: Axis in cm-1 (orb.core.Axis or numpy.ndarray)
+        :param eps: (Optional) Flux correction factor (float or
+          orb.core.Cm1Vector1d) (default None).
+        :param modulated: (Optional) If True, the modulation efficiency is taken
+          into account (default True).
+
+        :return: An orb.core.Cm1Vector1d instance in (erg/cm2/s/A)/(counts/s): a
+          spectrum in counts/s must be multiplied by it to be calibrated.
         """
         flux = orb.core.Cm1Vector1d(
             np.ones_like(cm1_axis.data, dtype=float),
@@ -273,6 +366,7 @@ class Standard(orb.core.Tools):
         
 
     def _get_data_prefix(self):
+        """Return the prefix of the created files"""
         return (os.curdir + os.sep + 'STANDARD' + os.sep
                 + 'STD' + '.')
 
@@ -380,8 +474,11 @@ class Standard(orb.core.Tools):
         observation parameters.
 
         Returned spectrum is calibrated in erg/cm^2/s/A
-        
+
+        :param filter_name: Filter name
         :param cm1_axis: Axis instance in cm-1
+
+        :return: An orb.core.Cm1Vector1d instance
         """
         assert isinstance(cm1_axis, orb.core.Axis), 'cm1_axis must be an Axis instance, but is {}'.format(type(cm1_axis))
         
@@ -404,16 +501,23 @@ class Standard(orb.core.Tools):
                                opd_jitter=None, wf_error=None, modulated=True):
         """Return a simulation of the measured flux in counts/s
 
-        :param filter_name: Filter name        
-        
-        :param n: Number of steps
-                  
-        :param corr: (Optional) Correction coefficient related to the incident
-          angle (default None, taken at the center of the field).
+        :param filter_name: Filter name
+
+        :param cm1_axis: Axis instance in cm-1
+
+        :param airmass: (Optional) Airmass (default 1)
+
+        :param camera_index: (Optional) Index of the camera: 1, 2 or 0 for
+          both cameras merged (default 1).
 
         :param opd_jitter: OPD jitter in nm (standard deviation)
 
         :param wf_error: wavefront error ratio (e.g. 1/30.)
+
+        :param modulated: (Optional) If True, the modulation efficiency is taken
+          into account (default True).
+
+        :return: An orb.core.Cm1Vector1d instance
         """
         assert isinstance(cm1_axis, orb.core.Axis), 'cm1_axis must be an Axis instance, but is {}'.format(type(cm1_axis))
         

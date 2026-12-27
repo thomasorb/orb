@@ -3,6 +3,8 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: err.py
 
+"""Exceptions raised by ORB"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -20,14 +22,28 @@
 ## You should have received a copy of the GNU General Public License
 ## along with ORB.  If not, see <http://www.gnu.org/licenses/>.
 
-class ORBError(RuntimeError): pass
+class ORBError(RuntimeError):
+    """Base class of all the exceptions raised by ORB"""
+    pass
 
-class FitInputError(ORBError): pass
+class FitInputError(ORBError):
+    """Bad input parameters passed to a fit"""
+    pass
 
-class FitInitError(ORBError) : pass
+class FitInitError(ORBError) :
+    """The initialization of a fit failed"""
+    pass
 
-class FitError(ORBError): pass
+class FitError(ORBError):
+    """The fit failed"""
+    pass
 
-class ValidationError(ORBError): pass
+class ValidationError(ORBError):
+    """An object has not the expected type, shape or length (see
+    :py:mod:`orb.utils.validate`)
+    """
+    pass
 
-class DeepFrameError(ORBError): pass
+class DeepFrameError(ORBError):
+    """The deep frame of a cube cannot be found or computed"""
+    pass

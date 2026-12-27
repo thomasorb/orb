@@ -3,6 +3,11 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: image.py
 
+"""Image processing functions: boxes and binning, combination of frames,
+cosmic rays, geometrical transformation between two cameras, fit of phase
+maps and calibration laser maps.
+"""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -44,7 +49,11 @@ import orb.ext.zern
 @numba.njit(cache=True)
 def _get_box_coords(ix, iy, box_size, x_lim_min, x_lim_max,
                     y_lim_min, y_lim_max):
-    """Compiled core of :py:meth:`~get_box_coords`"""
+    """Compiled core of :py:meth:`~get_box_coords` (same parameters, all of
+    them integers).
+
+    :return: x_min, x_max, y_min, y_max
+    """
     half_size = box_size // 2
     x_min = max(ix - half_size, x_lim_min)
     x_max = min(ix + half_size + 1, x_lim_max)
@@ -57,7 +66,11 @@ def _get_box_coords(ix, iy, box_size, x_lim_min, x_lim_max,
 @numba.njit(cache=True, error_model="numpy")
 def _transform_A_to_B(x, y, dx, dy, dr, da, db, xrc, yrc, zx, zy):
     """Compiled core of :py:meth:`~transform_A_to_B` (dr, da and db in
-    radians)"""
+    radians)
+
+    :return: Transformed position (x, y). See :py:meth:`~transform_A_to_B` for
+      the definition of the parameters.
+    """
     x = x / math.cos(da) / zx - dx
     y = y / math.cos(db) / zy - dy
     return ((x - xrc) * math.cos(-dr) - (y - yrc) * math.sin(-dr) + xrc,
@@ -67,7 +80,13 @@ def _transform_A_to_B(x, y, dx, dy, dr, da, db, xrc, yrc, zx, zy):
 def _transform_maps_A_to_B(x_map, y_map, dx, dy, dr, da, db, xrc, yrc,
                            zx, zy):
     """Apply :py:meth:`~_transform_A_to_B` on two maps of positions, in
-    place."""
+    place.
+
+    :param x_map: Map of the X positions (modified in place)
+    :param y_map: Map of the Y positions (modified in place)
+
+    .. note:: See :py:meth:`~transform_A_to_B` for the definition of the other parameters.
+    """
     for ii in range(x_map.shape[0]):
         for ij in range(x_map.shape[1]):
             x_map[ii,ij], y_map[ii,ij] = _transform_A_to_B(
@@ -76,12 +95,21 @@ def _transform_maps_A_to_B(x_map, y_map, dx, dy, dr, da, db, xrc, yrc,
 
 @numba.njit(cache=True)
 def _unbin_image(im, nx, ny):
-    """Compiled core of :py:meth:`~unbin_image`"""
+    """Compiled core of :py:meth:`~unbin_image`
+
+    :param im: Image to unbin (array of floats)
+    :param nx: X dimension of the unbinned image
+    :param ny: Y dimension of the unbinned image
+
+    :return: Unbinned image (NaN where the bilinear interpolation is not possible).
+    """
     out = np.full((nx, ny), np.nan)
     dimx, dimy = im.shape
     binx = nx // dimx
     biny = ny // dimy
     for ii in range(dimx * binx):
+        # # position in the binned image, the value of a bin being that of its
+        # # center
         x = (ii - (binx / 2. - 0.5)) / binx
         x1 = int(x)
         if x < 0. or x1 + 1 >= dimx: continue
@@ -97,7 +125,14 @@ def _unbin_image(im, nx, ny):
 
 @numba.njit(cache=True)
 def _subtract_local_background(frame, box_size, back_size):
-    """Compiled core of :py:meth:`~subtract_local_background`"""
+    """Compiled core of :py:meth:`~subtract_local_background`
+
+    :param frame: Frame to filter (array of floats)
+    :param box_size: Size of the box used to compute the mean
+    :param back_size: Size of the box used to compute the background
+
+    :return: Filtered frame.
+    """
     dimx, dimy = frame.shape
     out = np.empty_like(frame)
     values = np.empty((min(back_size + 1, dimx) * min(back_size + 1, dimy)))
@@ -138,6 +173,15 @@ def _get_cosmic_ray_threshold(frame, ix, iy, box_size, detect_coeff):
     """Return the level above which a pixel is considered as a cosmic
     ray: median + detect_coeff * std of the box around the pixel.
 
+    :param frame: Image
+    :param ix: X position of the pixel
+
+    :param iy: Y position of the pixel
+
+    :param box_size: Size of the box around the pixel
+
+    :param detect_coeff: Number of standard deviations above the median
+
     :return: threshold, x_min, x_max, y_min, y_max. The threshold is
       NaN if it cannot be computed (box on the border of the frame or
       filled with NaNs).
@@ -160,7 +204,23 @@ def _get_cosmic_ray_threshold(frame, ix, iy, box_size, detect_coeff):
 @numba.njit(cache=True)
 def _detect_cosmic_rays(frame, workframe, crx, cry, box_size, detect_coeff,
                         cr_map):
-    """Compiled core of :py:meth:`~detect_cosmic_rays`"""
+    """Compiled core of :py:meth:`~detect_cosmic_rays`.
+
+    :param frame: Image where the pixels are tested
+
+    :param workframe: Image used to compute the threshold
+
+    :param crx: X positions of the tested pixels
+
+    :param cry: Y positions of the tested pixels
+
+    :param box_size: Size of the box around each pixel
+
+    :param detect_coeff: Number of standard deviations above the median
+
+    :param cr_map: Map of the cosmic rays, set to 1 at the position of the
+      detected ones (modified in place).
+    """
     for icr in range(crx.size):
         threshold = _get_cosmic_ray_threshold(
             workframe, crx[icr], cry[icr], box_size, detect_coeff)[0]
@@ -170,7 +230,24 @@ def _detect_cosmic_rays(frame, workframe, crx, cry, box_size, detect_coeff,
 @numba.njit(cache=True)
 def _check_cosmic_rays_neighbourhood(frame, workframe, crx, cry, box_size,
                                      detect_coeff, cr_map):
-    """Compiled core of :py:meth:`~check_cosmic_rays_neighbourhood`"""
+    """Compiled core of :py:meth:`~check_cosmic_rays_neighbourhood`.
+
+    :param frame: Image where the pixels are tested
+
+    :param workframe: Image used to compute the threshold
+
+    :param crx: X positions of the known cosmic rays
+
+    :param cry: Y positions of the known cosmic rays
+
+    :param box_size: Size of the box around each cosmic ray, where all the
+      pixels are tested.
+
+    :param detect_coeff: Number of standard deviations above the median
+
+    :param cr_map: Map of the cosmic rays, set to 1 at the position of the
+      detected ones (modified in place).
+    """
     for icr in range(crx.size):
         threshold, x_min, x_max, y_min, y_max = _get_cosmic_ray_threshold(
             workframe, crx[icr], cry[icr], box_size, detect_coeff)
@@ -194,6 +271,7 @@ def correct_cosmic_rays(frame, cr_map):
     :param cr_map: cosmic ray map (1 = CR, 0 = NO_CR). must be of
       boolean type.
 
+    :return: The corrected image. Note that frame is modified in place.
     """
     MEDIAN_DEG = 2
     x_range = list(range(MEDIAN_DEG, int(frame.shape[0] - MEDIAN_DEG - 1)))
@@ -262,7 +340,7 @@ def compute_binning(image_shape, detector_shape):
     """Return binning along both axis given the image shape and the
     detector shape.
 
-    :param image_size: Tuple [x,y] giving the image shape
+    :param image_shape: Tuple [x,y] giving the image shape
     
     :param detector_shape: Tuple [x,y] giving the detector shape
       (i.e. maximum numbers of pixels along the x and y axis.)
@@ -276,8 +354,7 @@ def compute_binning(image_shape, detector_shape):
 
 def pp_create_master_frame(frames, combine='average', reject='avsigclip',
                            sigma=3., ncpus=0):
-    """
-    Run a parallelized version of :py:meth:`utils.create_master_frame`.
+    """Run a parallelized version of :py:meth:`utils.create_master_frame`.
 
     Use it only for big data set because it can be much slower for a
     small data set (< 500 x 500 x 10).
@@ -293,7 +370,12 @@ def pp_create_master_frame(frames, combine='average', reject='avsigclip',
     :param sigma: (Optional) Sigma factor for pixel rejection
       (default 3.).
 
+    :param ncpus: (Optional) Number of processes. If 0, all the available
+      cores are used (default 0).
+
     .. seealso:: :py:meth:`utils.create_master_frame`
+
+    :return: Master frame
     """
     job_server, ncpus = orb.utils.parallel.init_pp_server(ncpus=ncpus)
     divs = np.linspace(0, frames.shape[0], ncpus + 1).astype(int)
@@ -325,9 +407,12 @@ def check_frames(frames, sigma_reject=2.5):
     function is used by :py:meth:`utils.create_master_frame`.
 
     :param frames: Set of frames to check
-    
+
     :param sigma_reject: (Optional) Rejection coefficient (default 2.5)
-    
+
+    :return: Set of frames without the rejected ones.
+
+    .. note:: Only the frames which are too bright are rejected.
     """
     z_median = np.array([np.nanmedian(frames[:,:,iframe])
                          for iframe in range(frames.shape[2])])
@@ -348,8 +433,7 @@ def check_frames(frames, sigma_reject=2.5):
 
 def create_master_frame(frames, combine='average', reject='avsigclip',
                         sigma=3., silent=False, check=True):
-    """
-    Create a master frame from a set a frames.
+    """Create a master frame from a set a frames.
 
     This method has been inspired by the **IRAF** function
     combine.
@@ -395,6 +479,8 @@ def create_master_frame(frames, combine='average', reject='avsigclip',
 
     .. warning:: No rejection operation can be performed with less
       than 3 frames.
+
+    :return: Master frame
     """
     warnings.simplefilter('ignore', RuntimeWarning)
     
@@ -456,8 +542,7 @@ def create_master_frame(frames, combine='average', reject='avsigclip',
 
 def master_combine(frames, sigma, nkeep, combine_mode, reject_mode,
                    return_std_frame=False):
-    """
-    Create a master frame from a set a frames.
+    """Create a master frame from a set a frames.
 
     This method has been inspired by the **IRAF** function
     combine.
@@ -473,7 +558,7 @@ def master_combine(frames, sigma, nkeep, combine_mode, reject_mode,
 
     :param reject_mode: 0, avsigclip ; 1, sigclip ; 2, minmax.
 
-    :param return_std: If True, the std frame is also returned
+    :param return_std_frame: If True, the std frame is also returned
       (default False).
 
     .. note:: Rejection operations:
@@ -500,6 +585,9 @@ def master_combine(frames, sigma, nkeep, combine_mode, reject_mode,
 
     .. warning:: No rejection operation can be performed with less
       than 3 frames.
+
+    :return: A tuple (master frame, map of the number of rejected values[, map
+      of the standard deviation of the combined values]).
     """
     dimx, dimy, dimz = frames.shape
     if dimz < 3: raise Exception('There must be more than 2 frames to combine')
@@ -510,6 +598,8 @@ def master_combine(frames, sigma, nkeep, combine_mode, reject_mode,
 
     rejects2d = np.zeros((dimx, dimy), dtype=np.uint8)
 
+    # # values are sorted along the 3rd axis (NaNs are placed at the end), so that
+    # # the extreme values of each pixel are the first and the last ones
     frames = np.sort(np.asarray(frames, dtype=float), axis=2)
 
     ## Rejection
@@ -520,9 +610,12 @@ def master_combine(frames, sigma, nkeep, combine_mode, reject_mode,
 
     # sigclip or avsigclip
     else:
+        # # first estimate of the mean and std without the extreme values
         mean2d = np.nanmean(frames[:,:,1:-1], axis=2)
         std2d = np.nanstd(frames[:,:,1:-1], axis=2)
         while True:
+            # # avsigclip: the std is supposed to be proportional to the square root of
+            # # the mean (photon noise) with a coefficient which is averaged over the line
             if reject_mode == 0:
                 sqrtmean2d = np.sqrt(np.abs(mean2d))
                 sqrtmean2d[mean2d == 0] = np.nan
@@ -590,9 +683,11 @@ def correct_map2d(map2d, bad_value=np.nan):
     The bad value must be specified.
 
     :param map2d: The map to correct
-    
+
     :param bad_value: (Optional) Value considered as bad (default
       np.nan).
+
+    :return: Corrected map. Columns with less than 25% of valid values are set to NaN.
     """
     map2d = np.copy(np.array(map2d).astype(float))
     if bad_value != np.nan:
@@ -613,8 +708,7 @@ def correct_map2d(map2d, bad_value=np.nan):
     return map2d
 
 def polar_map2d(f, n, corner=False, circle=True):
-    """
-    Map a function over a square matrix in polar coordinates. The
+    """Map a function over a square matrix in polar coordinates. The
     origin is placed at the center of the map by default.
 
     :param f: The function to map.
@@ -627,6 +721,9 @@ def polar_map2d(f, n, corner=False, circle=True):
     :param circle: (Optional) If False and if the matrix is not
       squared, the coordinates are those of an ellipsis of the same
       shape as the matrix (default True).
+
+    :return: 2d array. f is called once per row of the matrix with the vector of
+      the radii of the row.
     """
     if np.size(n) == 2:
         nx = n[0]
@@ -656,7 +753,7 @@ def correct_hot_pixels(im, hp_map, box_size=3, std_filter_coeff=1.5):
     different from the values around are not modified.
 
     :param im: Image to correct
-    
+
     :param hp_map: Hot pixels map (1 for hot pixels, 0 for normal
       pixel)
 
@@ -665,6 +762,8 @@ def correct_hot_pixels(im, hp_map, box_size=3, std_filter_coeff=1.5):
 
     :param std_filter_coeff: (Optional) Coefficient on the std used to
       check if the value of a hot pixel must be changed (default 1.5).
+
+    :return: The corrected image. Note that im is modified in place.
     """
     im_temp = np.copy(im)
     hp_list = np.nonzero(hp_map)
@@ -690,27 +789,27 @@ def transform_frame(frame, x_min, x_max, y_min, y_max,
     coefficients.
 
     :param frame: Frame to transform
-    
+
     :param x_min: Lower x boundary of the transformed section (can be
       a tuple in order to get multiple sections)
-    
+
     :param x_max: Upper x boundary of the transformed section (can be
       a tuple in order to get multiple sections)
-    
+
     :param y_min: Lower y boundary of the transformed section (can be
       a tuple in order to get multiple sections)
-    
+
     :param y_max: Upper y boundary of the transformed section (can be
       a tuple in order to get multiple sections)
-    
+
     :param d: Transformation coefficients [dx, dy, dr, da, db]
-    
+
     :param rc: Rotation center of the frame [rc_x, rc_y]
-    
+
     :param zoom_factor: Zoom on the image. Can be a couple (zx, zy).
-    
+
     :param interp_order: Interpolation order
-    
+
     :param mask: (Optional) If a mask frame is passed it is
       transformed also (default None).
 
@@ -719,12 +818,18 @@ def transform_frame(frame, x_min, x_max, y_min, y_max,
 
     :param sip_A: (Optional) pywcs.WCS() instance containing SIP parameters of
       the output image (default None).
-      
+
     :param sip_B: (Optional) pywcs.WCS() instance containing SIP parameters of
       the input image (default None).
+
+    :return: Transformed frame, or a list of frames if multiple sections are
+      asked. If a mask is given, a tuple (frame, mask) is returned.
+
+    .. note:: See :py:meth:`~transform_A_to_B` for the definition of the transformation parameters.
     """
 
     def mapping(coords, transx, transy, x_min, y_min):
+        """Return the position in the input frame of a pixel of the output section"""
         if (x_min + coords[0] < transx.shape[0]
             and y_min + coords[1] < transx.shape[1]):
             return (transx[x_min + coords[0],
@@ -797,21 +902,29 @@ def transform_frame(frame, x_min, x_max, y_min, y_max,
 
 def shift_frame(frame, dx, dy, x_min, x_max, 
                 y_min, y_max, order, fill_value=np.nan):
-    """Return a shifted frame wit the same dimensions.
+    """Return a shifted part of a frame.
 
     :param frame: Two dimensions array to be shifted
-    
+
     :param dx: Shift value along the axis 0
-    
+
     :param dy: Shift value along the axis 1
 
-    :param x_min, x_max, y_min, y_max: Boundaries of the region to be
-      shifted.
+    :param x_min: Lower boundary of the region to be shifted along x
 
-    :param order: interpolation order.
+    :param x_max: Upper boundary of the region to be shifted along x
 
-    :param fill_value (Optional): Value of the extrapolated points
+    :param y_min: Lower boundary of the region to be shifted along y
+
+    :param y_max: Upper boundary of the region to be shifted along y
+
+    :param order: Interpolation order
+
+    :param fill_value: (Optional) Value of the extrapolated points
       (default np.nan).
+
+    :return: Shifted region, which has the dimensions of the region (not
+      those of the frame).
 
     .. note:: To avoid spline interpolation defects around
        stars use order 1 (linear interpolation).
@@ -878,6 +991,10 @@ def low_pass_image_filter(im, deg):
 
 def filter_background(im):
     """Filter modulated background
+
+    :param im: Image to filter
+
+    :return: Filtered image. Its median level is that of the input image.
     """
     med = np.nanmedian(im)
     hp_im = high_pass_diff_image_filter(im, deg=1)
@@ -886,7 +1003,16 @@ def filter_background(im):
     return hp_im
 
 def smooth_map(pm, binning=20, smoothdeg=3):
-    """Fast map smoothin. 
+    """Fast map smoothing: the map is binned, filtered (median then low pass)
+    and unbinned.
+
+    :param pm: Map to smooth
+
+    :param binning: (Optional) Binning factor (default 20)
+
+    :param smoothdeg: (Optional) Size of the filters, in bins (default 3)
+
+    :return: A tuple (smoothed map, residual).
     """
     pmb = orb.utils.image.nanbin_image(pm, binning)
     pmbs = ndimage.median_filter(pmb, size=smoothdeg, mode='nearest')
@@ -897,13 +1023,31 @@ def smooth_map(pm, binning=20, smoothdeg=3):
     return mod, err
 
 def gradient_map(dimx, dimy, h, da, db):
-    """Simple gradient map model"""
+    """Simple gradient map model
+
+    :param dimx: X dimension of the map
+    :param dimy: Y dimension of the map
+    :param h: Value at the center of the map
+    :param da: Slope along x (by pixel)
+    :param db: Slope along y (by pixel)
+
+    :return: 2d map
+    """
     m = np.zeros((dimx, dimy), dtype=float)
     m += ((np.arange(dimx) - dimx/2) * da).reshape((dimx,1))
     m += ((np.arange(dimy) - dimy/2) * db).reshape((1,dimy))
     return m + h
 
 def fit_map_gradient(im, im_err):
+    """Fit a map with a plane (see :py:meth:`~gradient_map`). A robust loss
+    function is used to limit the effect of the outliers.
+
+    :param im: Map to fit (NaNs are not considered)
+
+    :param im_err: Map of the uncertainty
+
+    :return: A tuple (fitted map, residual).
+    """
     
     nonans = ~np.isnan(im) * ~np.isnan(im_err)
     im = np.copy(im)
@@ -926,6 +1070,14 @@ def fit_map_gradient(im, im_err):
 
 def fit_phase_map(data_map, err_map, theta_map):
     """Fit an order 0 phase map with a simple cos(theta) model
+
+    :param data_map: Phase map in radians. NaN, infinite and null values are
+      not considered.
+    :param err_map: Map of the uncertainty. If it is constant or
+      if it contains only NaNs, it is replaced in place by ones.
+    :param theta_map: Incident angle map in degrees
+
+    :return: A tuple (fitted map, residual). The residual is the model minus the data.
     """
     def model(x, *p):
         return p[0] + p[1] * np.cos(np.deg2rad(x))
@@ -958,10 +1110,18 @@ def fit_map_theta(data_map, err_map, theta_map):
     :param data_map: Data map to fit
     :param err_map: Uncertainty on the data map
     :param theta_map: Theta map (in degree)
+
+    :return: A tuple (theta vector in degrees, function giving the value at any
+      theta, function giving the uncertainty at any theta). The functions are
+      UnivariateSpline instances.
+
+    .. note:: err_map is only used to check the shape of the input: the
+      uncertainty is the dispersion of the data in each theta bin.
     """
     orb.utils.validate.is_2darray(data_map)
     orb.utils.validate.have_same_shape((data_map, err_map, theta_map))
     KNOTS_NB = 100
+    # # data is separated in KNOTS_NB theta bins
     thetas = np.linspace(np.nanpercentile(theta_map,.1),
                          np.nanpercentile(theta_map,99.9),
                          KNOTS_NB)
@@ -993,6 +1153,7 @@ def fit_map_theta(data_map, err_map, theta_map):
 
     w = 1. / np.array(sdevs)
     w /= np.nanmax(w)
+    # # note: all the bins have the same weight
     w=None
     model = interpolate.UnivariateSpline(okthetas, means, w=w, ext=0, k=3, s=0)
     model_err = interpolate.UnivariateSpline(okthetas, sdevs, w=w, ext=0, k=3, s=None)   
@@ -1068,14 +1229,14 @@ def simulate_theta_map(nx, ny, pixel_size,
     parameters
 
     :param nx: Number of pixels along X
-    
+
     :param ny: Number of pixels along Y
-    
+
     :param pixel_size: Size of a pixel in microns
-    
+
     :param mirror_distance: Distance to the mirror in microns on the
       optical axis.
-    
+
     :param theta_cx: Angle from the optical axis to the mirror
       center in degrees along X axis (in degrees)
 
@@ -1083,13 +1244,18 @@ def simulate_theta_map(nx, ny, pixel_size,
       center in degrees along Y axis (in degrees)
 
     :param phi_x: Tilt of the mirror along X in degrees
-    
+
     :param phi_y: Tilt of the mirror along Y in degrees
-    
+
     :param phi_r: Rotation angle of the camera in degrees
+
+    :return: Incident angle map in degrees
     """
     
     def x2theta(x, D, alpha):
+        """Incident angle along one axis given the position on the detector (x),
+        the distance to the mirror (D) and the tilt (alpha)
+        """
         return (np.arctan(
             (x - D) / (x + D)
             / np.tan((alpha + np.pi / 2.)/2.))
@@ -1135,14 +1301,14 @@ def simulate_calibration_laser_map(nx, ny, pixel_size,
     parameters
 
     :param nx: Number of pixels along X
-    
+
     :param ny: Number of pixels along Y
-    
+
     :param pixel_size: Size of a pixel in microns
-    
+
     :param mirror_distance: Distance to the mirror in microns on the
       optical axis.
-    
+
     :param theta_cx: Angle from the optical axis to the mirror
       center in degrees along X axis (in degrees)
 
@@ -1150,12 +1316,15 @@ def simulate_calibration_laser_map(nx, ny, pixel_size,
       center in degrees along Y axis (in degrees)
 
     :param phi_x: Tilt of the mirror along X in degrees
-    
+
     :param phi_y: Tilt of the mirror along Y in degrees
-    
+
     :param phi_r: Rotation angle of the camera in degrees
-    
+
     :param calib_laser_nm: Calibration laser wavelength in nm
+
+    :return: Calibration laser map in nm: observed wavelength of the laser at
+      each pixel, i.e. calib_laser_nm / cos(theta).
     """
     return calib_laser_nm / np.cos(np.deg2rad(simulate_theta_map(
         nx, ny, pixel_size, mirror_distance,
@@ -1164,7 +1333,7 @@ def simulate_calibration_laser_map(nx, ny, pixel_size,
 def bin_image(a, binning):
     """Return mean binned image. 
 
-    :param image: 2d array to bin.
+    :param a: 2d array to bin.
 
     :param binning: binning (must be an integer >= 1).
 
@@ -1199,7 +1368,11 @@ def nanbin_image(im, binning):
     :param im: Image or cube to bin
     :param binning: Binning factor (must be an integer)
 
-    .. note:: adapted from https://stackoverflow.com/questions/6163334/binning-data-in-python-with-scipy-numpy.
+    .. note:: adapted from
+      https://stackoverflow.com/questions/6163334/binning-data-in-python-with-scipy-numpy.
+
+    :return: Binned image or cube. The last rows and columns are ignored if the
+      size of the image is not a multiple of the binning.
     """
     if not isinstance(im, np.ndarray): raise ValueError('Image must be a numpy.ndarray')
     if not im.ndim in [2, 3]: raise ValueError('Array dimensions must be 2 or 3')
@@ -1215,7 +1388,14 @@ def nanbin_image(im, binning):
         return np.nanmean(im).reshape((1,1))
 
 def pure_unbin_image(im, nx, ny):
-    """unbin image without any interpolation"""
+    """unbin image without any interpolation
+
+    :param im: Image to unbin
+    :param nx: X dimension of the unbinned image
+    :param ny: Y dimension of the unbinned image
+
+    :return: Unbinned image: each value is repeated.
+    """
     out = np.full((nx, ny), np.nan, dtype=im.dtype)
     binx = nx//im.shape[0]
     biny = ny//im.shape[1]
@@ -1227,7 +1407,15 @@ def pure_unbin_image(im, nx, ny):
 
 def nn_interpolate(A, new_size):
     """Vectorized Nearest Neighbor Interpolation
-    adapated from https://gist.github.com/KeremTurgutlu/68feb119c9dd148285be2e247267a203"""
+    adapated from https://gist.github.com/KeremTurgutlu/68feb119c9dd148285be2e247267a203
+
+    :param A: 2d array to interpolate
+    :param new_size: Shape of the output (nx, ny). It must be larger than the
+      shape of A.
+
+    :return: Interpolated array. If the new size is not a multiple of the old
+      one, the last rows and columns are set to NaN.
+    """
 
     old_size = A.shape
 
@@ -1249,26 +1437,25 @@ def nn_interpolate(A, new_size):
 def fit_calibration_laser_map(calib_laser_map, calib_laser_nm, pixel_size=15.,
                               binning=4, mirror_distance_guess=2.4e5,
                               return_model_fit=False):
-    """
-    Fit a calibration laser map.
+    """Fit a calibration laser map.
 
     Fit an opto-mechanical model first and uses Zernike polynomials to
     fit the residual wavefront error.
 
     The model is based on optical parameters.
-    
+
     :param calib_laser_map: Reference calibration laser map.
-    
+
     :param calib_laser_nm: Wavelength of the calibration laser in nm.
-    
+
     :param pixel_size: (Optional) Size of the CCD pixels in um
       (default 15).
-    
+
     :param binning: (Optional) Maps are binned to accelerate the
       process. Set the binning factor (default 4).
 
     :param mirror_distance_guess: (Optional) Guess on the mirror
-      distance in um (default 2.2e5).
+      distance in um (default 2.4e5).
 
     :param return_model_fit: (Optional) If True the optical model fit
       is also returned (i.e. without the wavefront modeling with Zernike
@@ -1277,6 +1464,14 @@ def fit_calibration_laser_map(calib_laser_map, calib_laser_nm, pixel_size=15.,
     .. note:: Zernike polynomial fit routine has been written by Tim
       van Werkhoven (werkhoven@strw.leidenuniv.nl) as a part of
       libtim. It can be found in ORB module in ./ext/zern.py.
+
+    :return: A tuple (parameters, fitted map[, optical model map]). The
+      parameters are: 0, mirror distance (um); 1 and 2, angles from the
+      optical axis to the center along X and Y (degrees); 3 and 4, tip-tilt
+      angles along X and Y (degrees); 5, rotation angle (degrees); 6,
+      wavelength of the laser (nm); 7, incident angle at the center (degrees).
+
+    .. note:: calib_laser_map is modified in place: the borders and the outliers are set to NaN.
     """
 
     def model_laser_map(p, nx, ny, pixel_size):
@@ -1305,6 +1500,9 @@ def fit_calibration_laser_map(calib_laser_map, calib_laser_nm, pixel_size=15.,
         return res
 
     def get_p(p_var, p_fix, p_ind):
+        """Build the complete vector of parameters from the variable and the fixed
+        ones.
+        """
         p = np.empty_like(p_ind, dtype=float)
         p.fill(np.nan)
         p[np.nonzero(p_ind == 0)] = p_var
@@ -1313,6 +1511,7 @@ def fit_calibration_laser_map(calib_laser_map, calib_laser_nm, pixel_size=15.,
         
 
     def print_params(params, fvec, p_ind):
+        """Log the parameters of the fit and its residual"""
         def print_fix(index):
             if p_ind[index] : return '(Fixed)'
             else: return ''
@@ -1468,21 +1667,29 @@ def fit_calibration_laser_map(calib_laser_map, calib_laser_nm, pixel_size=15.,
         return params, new_calib_laser_map
 
 def unwrap_phase_map0(phase_map, bin_size=20, line_size=30):
-    """
-    Phase is defined modulo pi. The Unwrapping is a
+    """Phase is defined modulo pi. The Unwrapping is a
     reconstruction of the phase so that the distance between two
     neighbour pixels is always less than pi/2. Then the real
     phase pattern can be recovered and fitted easily.
-    
+
     The idea is the same as with np.unwrap() but in 2D, on a
     possibly very noisy map, where a naive 2d unwrapping cannot
     be done.
 
     :param phase_map: Order 0 phase map.
+
+    :param bin_size: (Optional) Number of pixels used to compute the median
+      phase to which a pixel is compared (default 20).
+
+    :param line_size: (Optional) Number of central columns combined to
+      align the lines with each other (default 30).
+
+    :return: Unwrapped phase map (NaNs are replaced by zeros).
     """
 
 
     def unwrap(val, target):
+        """Add or subtract pi until the value is at less than pi/2 of the target"""
         while abs(val - target) > np.pi / 2.:
             if val  - target > 0. :
                 val -= np.pi
@@ -1491,6 +1698,9 @@ def unwrap_phase_map0(phase_map, bin_size=20, line_size=30):
         return val
 
     def unwrap_columns(pm0, bin_size):
+        """Unwrap the pixels of each column with respect to the median of the next
+        bin_size pixels
+        """
         for ii in range(pm0.shape[0]):
             for ij in range(pm0.shape[1]):
                 colbin = pm0[ii,ij:ij+bin_size+1]
@@ -1501,6 +1711,9 @@ def unwrap_phase_map0(phase_map, bin_size=20, line_size=30):
         return pm0
 
     def unwrap_all(pm0, bin_size):
+        """Align the lines with each other by unwrapping the median of the central
+        columns
+        """
         test_line = np.nanmedian(
             pm0[:, int(pm0.shape[1]//2-line_size//2):int(pm0.shape[1]//2+line_size//2)],
             axis=1)
@@ -1532,15 +1745,19 @@ def interpolate_map(m, dimx, dimy, deg=3):
     """Interpolate 2D data map.
 
     This function is robust to Nans.
-    
+
     .. warning:: The interpolation process is much longer if Nans are
        present in the map.
-    
+
     :param m: Map
-    
+
     :param dimx: X dimension of the result
-    
+
     :param dimy: Y dimension of the result
+
+    :param deg: (Optional) Degree of the interpolation spline (default 3)
+
+    :return: Interpolated map of shape (dimx, dimy)
     """
     x_int = np.linspace(0, m.shape[0], dimx,
                         endpoint=False)
@@ -1558,11 +1775,14 @@ def on_ellipse(x, y, x0, y0, rX, rY, theta, e=0.5):
     :param x: X position of the point
     :param y: Y position of the point
     :param x0: X position of the center
-    :parma y0: Y position of the center
+    :param y0: Y position of the center
     :param theta: Angle of the ellipse (in deg)
     :param rX: Radius of the X axis
     :param rY: Radius of the Y axis
-    :param e: (Optional) Precision in pixels (default 0.5).
+    :param e: (Optional) Not used: the precision is always the
+      ellipticity rX / rY (default 0.5).
+
+    :return: True if the pixel is on the ellipse
     """
     a = theta / 180 * np.pi
     e = float(rX) / float(rY) # ellipticity
@@ -1577,10 +1797,12 @@ def in_ellipse(x, y, x0, y0, rX, rY, theta):
     :param x: X position of the point
     :param y: Y position of the point
     :param x0: X position of the center
-    :parma y0: Y position of the center
+    :param y0: Y position of the center
     :param theta: Angle of the ellipse (in deg)
     :param rX: Radius of the X axis
     :param rY: Radius of the Y axis
+
+    :return: True if the pixel is in the ellipse
     """
     a = theta / 180. * np.pi
     e = float(rX) / float(rY) # ellipticity
@@ -1653,6 +1875,9 @@ def bf_laser_aligner(im1, im2, init_dx, init_dy, init_angle, zf,  binning=4):
     """
 
     def model(p, im2, xmin, xmax, ymin, ymax, zf):
+        """Transform the second frame with the parameters p = [dx, dy, dr]. Only the
+        given boxes are computed.
+        """
         d = np.array([p[0], p[1], p[2], 0, 0])
         
         iarr = orb.utils.image.transform_frame(
@@ -1670,11 +1895,17 @@ def bf_laser_aligner(im1, im2, init_dx, init_dy, init_angle, zf,  binning=4):
 
 
     def diff(p, *args):
+        """Return the std of the sum of both frames: the fringes of the two cameras
+        are complementary, so they vanish when the frames are aligned.
+        """
         im1, im2, xmin, xmax, ymin, ymax, zf = args
         res = np.nanstd(im1 + model(p, im2, xmin, xmax, ymin, ymax, zf))
         return res
     
     def get_coords(grid_len, box_size, im1):
+        """Return the limits of grid_len x grid_len boxes regularly placed in the
+        frame.
+        """
         coords = list()
 
         ixs = np.linspace(0, im1.shape[0], grid_len + 2)
@@ -1697,6 +1928,9 @@ def bf_laser_aligner(im1, im2, init_dx, init_dy, init_angle, zf,  binning=4):
         return xmin, xmax, ymin, ymax
 
     def bf_by_angle(im1_mod, im2, init_dx, init_dy, iangle, xmin, xmax, ymin, ymax, bf_range, zf):
+        """Try all the shifts in a range of +/- bf_range pixels at a given angle.
+        Return a list of (std, dx, dy, angle).
+        """
 
         _xmin, _xmax, _ymin, _ymax = orb.utils.image.get_box_coords(
             im2.shape[0]/2, im2.shape[0]/2, min(im2.shape) - 2 * bf_range -1,
@@ -1862,7 +2096,21 @@ def bf_laser_aligner(im1, im2, init_dx, init_dy, init_angle, zf,  binning=4):
 
             
 def crop_pixel_positions(pixs, xmin, xmax, ymin, ymax):
-    """Returned a croped list of pixels position
+    """Return a cropped list of pixel positions, relative to the lower corner
+    of the region.
+
+    :param pixs: Tuple (X positions, Y positions) as returned by np.nonzero
+
+    :param xmin: Lower X boundary of the region
+
+    :param xmax: Upper X boundary of the region (excluded)
+
+    :param ymin: Lower Y boundary of the region
+
+    :param ymax: Upper Y boundary of the region (excluded)
+
+    :return: List [X positions, Y positions] of the pixels which are in the
+      region.
     """
     bounds = (int(xmin), int(xmax), int(ymin), int(ymax))
     pixs = [np.copy(pixs[0]), np.copy(pixs[1])]
@@ -1914,6 +2162,8 @@ def bilinear_interpolation(c, x, y):
     :param c: 2x2xN cube
     :param x: position in the cube along x between 0 and 1
     :param y: position in the cube along y between 0 and 1
+
+    :return: Interpolated vector of length N
     """
     if not isinstance(c, np.ndarray): raise TypeError('c must be a numpy.ndarray')
     if len(c.shape) != 3: raise TypeError('c must be a cube')
@@ -1992,6 +2242,8 @@ def transform_B_to_A(x1, y1, dx, dy, dr, da, db, xrc, yrc, zx, zy):
       Xa - Xi ~ 1e-13 and Ya - Yi ~ 1e-13 (for float64 numbers)
 
     See :py:meth:`~transform_A_to_B` for the definition of the parameters.
+
+    :return: Position in the camera A (x, y)
     """
     dr = math.radians(dr)
     x2 = ((x1 - xrc) * math.cos(dr) - (y1 - yrc) * math.sin(dr) + xrc
@@ -2006,6 +2258,8 @@ def sip_im2pix(im_coords, sip, tolerance=1e-8):
     :param im_coords: perfect pixel positions as an Nx2 array of floats.
     :param sip: pywcs.WCS() instance containing SIP parameters.
     :param tolerance: tolerance on the iterative method.
+
+    :return: Distorded pixel positions as an Nx2 array.
     """
     xcoord, ycoord = sip.wcs_pix2world(im_coords[:,1], im_coords[:,0], 0)
     xcoord, ycoord = sip.all_world2pix(xcoord, ycoord, 0, tolerance=tolerance)
@@ -2016,6 +2270,8 @@ def sip_pix2im(pix_coords, sip):
 
     :param pix_coords: distorded pixel positions as an Nx2 array of floats.
     :param sip: pywcs.WCS() instance containing SIP parameters.
+
+    :return: Perfect pixel positions as an Nx2 array.
     """
     xcoord, ycoord = sip.all_pix2world(pix_coords[:,1], pix_coords[:,0], 0)
     xcoord, ycoord = sip.wcs_world2pix(xcoord, ycoord, 0)
@@ -2036,21 +2292,28 @@ def create_transform_maps(nx, ny, dx, dy, dr, da, db, xrc, yrc, zx, zy,
 
     See :py:meth:`~transform_A_to_B` for the definition of the other
     parameters.
+
+    :return: A tuple (map of the X positions, map of the Y positions): position
+      in the input image of each pixel of the output image.
     """
     def apply_sip(func, outx, outy, sip):
+        """Apply a SIP conversion function on two maps of positions"""
         coords = func(np.array([outx.flatten(), outy.flatten()]).T, sip)
         return (np.ascontiguousarray(coords[:,0]).reshape(outx.shape),
                 np.ascontiguousarray(coords[:,1]).reshape(outy.shape))
 
     outx, outy = np.mgrid[0:nx, 0:ny].astype(float)
+    # # 1. the distortion of the output image is removed
     if sip_A is not None:
         outx, outy = apply_sip(sip_pix2im, outx, outy, sip_A)
 
+    # # 2. geometrical transformation between the two perfect images
     _transform_maps_A_to_B(
         outx, outy, float(dx), float(dy),
         math.radians(dr), math.radians(da), math.radians(db),
         float(xrc), float(yrc), float(zx), float(zy))
 
+    # # 3. the distortion of the input image is applied
     if sip_B is not None:
         outx, outy = apply_sip(sip_im2pix, outx, outy, sip_B)
 
@@ -2090,6 +2353,8 @@ def unbin_image(im, nx, ny):
     :param nx: X dimension of the unbinned image.
 
     :param ny: Y dimension of the unbinned image.
+
+    :return: Unbinned image
     """
     return _unbin_image(np.ascontiguousarray(im, dtype=float),
                         int(nx), int(ny))
@@ -2104,6 +2369,8 @@ def subtract_local_background(frame, box_size, big_box_coeff):
 
     :param big_box_coeff: Coeff by which the box size is multiplied to
       get the background box size.
+
+    :return: Filtered frame
     """
     return _subtract_local_background(
         np.ascontiguousarray(frame, dtype=float),

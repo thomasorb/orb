@@ -92,11 +92,11 @@ class FitVector(object):
         """Init class.
 
         :param vector: Vector to fit
-        
+
         :param models: list of models to combine. Must be a list of
           couples (models, model_operation). A model must be a class
           which derives from :py:class:`orb.fit.Model`. Model
-          operation mist be 'add' if the model has to be added to the
+          operation must be 'add' if the model has to be added to the
           others or 'mult' if it has to be multiplied with the
           others. Models are combined in the order of the
           list. e.g. [(Model1, 'add'), (Model2, 'mult'), ...].
@@ -104,10 +104,14 @@ class FitVector(object):
         :param params: list of parameters dictionaries for each
           model. Needed parameters are defined in each model.
 
-        :param fit_tol: (Optional) Fit tolerance (default 1e-10)
+        :param fit_tol: (Optional) Fit tolerance. Not used: the default
+          tolerances of scipy.optimize.curve_fit are used (default 1e-8)
 
         :param signal_range: (Optional) couple (min, max) defining the
           range of values considered in the fitting process.
+
+        :param max_iter: (Optional) Maximum number of evaluations of the
+          model. If None, set to 10000 (default None).
 
         :param docomplex: (Optional) If data is complex and docomplex
           is True, tries a complex fit. If False, always fit the real
@@ -115,8 +119,16 @@ class FitVector(object):
 
         :param nogvar: (Optional) No gvar are returned.
 
+        :param vector_err: (Optional) Uncertainty on the vector. Must have the
+          same size as the vector. It is used to compute the chi2 but **not** to
+          weight the fit nor to compute the uncertainties on the parameters,
+          which are derived from the residual. If None, set to 1 (default None).
+
         :param force_positive_flux: (Optional) Force fluxes to be
           positive (default True)
+
+        :param nofit: (Optional) If True, the parameters are not fitted: the
+          results are computed from the guess (default False).
         """
         self.nogvar = bool(nogvar)
         self.nofit = bool(nofit)
@@ -154,6 +166,8 @@ class FitVector(object):
             self.sigma = np.ones_like(self.vector)
         if np.all(self.sigma == 0.): self.sigma.fill(1.)
         self.fit_tol = fit_tol
+        # the vector is normalized to keep the parameters close to 1. The
+        # amplitudes are multiplied by this coefficient at the end of the fit
         self.normalization_coeff = np.nanmax(self.vector) - np.nanmedian(self.vector)
         self.vector /= self.normalization_coeff
         if self.vector_imag is not None:
@@ -169,6 +183,7 @@ class FitVector(object):
         params = orb.utils.fit.pick2paramslist(params)
         
         for i in range(len(models)):
+            # gvars were converted to couples of mean and sdev to be pickled
             # init each model
             self.models.append(models[i][0](params[i]))
             if models[i][1] in self.models_operations:
@@ -206,6 +221,9 @@ class FitVector(object):
           [free_params_model2], ...)
 
         .. seealso:: :py:meth:`fit.FitVector._all_p_dict2list`
+
+        :return: A dictionary with the free parameters of all the models. An
+          exception is raised if two parameters have the same name.
         """
         all_p = dict()
         for p in p_list:
@@ -219,11 +237,14 @@ class FitVector(object):
     def _all_p_dict2list(self, p_vect):
         """Transform a dictionnary of free parameters as returned by
         the fit function into a list of free parameters (see
+
         :py:meth:`fit.FitVector._all_p_list2dict`)
 
         :param p_vect: dictionnary of free parameters.
 
         .. seealso:: :py:meth:`fit.FitVector._all_p_list2dict`
+
+        :return: A list with one dictionary of free parameters by model.
         """
         if isinstance(p_vect, tuple):
             p_vect = p_vect[0]
@@ -484,6 +505,14 @@ class FitVector(object):
 
         :param compute_mcmc_error: (Optional) Not implemented anymore,
           must be False.
+
+        :return: A dictionary containing the results of the fit, or an empty
+          list if the fit failed. The most important keys are fit_params and
+          fit_params_err (one element by model), fitted_vector, fitted_models,
+          residual, chi2, rchi2, BIC, ks_pvalue (Kolmogorov-Smirnov test of the
+          normality of the residual), iter_nb, nparams and fit_time. If nogvar
+          is False, the same values are also given as gvars (e.g.
+          fit_params_gvar).
         """
         if compute_mcmc_error:
             raise NotImplementedError('MCMC uncertainties are not available')
@@ -493,6 +522,8 @@ class FitVector(object):
                                   # function ;)
 
         start_time = time.time()
+        # the parameters of all the models are merged in one array of free
+        # parameters with its bounds
         priors_dict = self._all_p_list2dict(self.priors_list)
         bounds_dict = self._all_p_list2dict(self.bounds_list)
         priors_arr = self._all_p_dict2arr(priors_dict)
@@ -504,6 +535,8 @@ class FitVector(object):
             upper_bounds_arr[self.all_keys_index[key]] = bounds_dict[key][1]
         bounds = (lower_bounds_arr, upper_bounds_arr)
 
+        # the compiled model comes with its exact derivatives. It is None if
+        # one of the models cannot be compiled.
         if self.vector_imag is None and self.signal_range is not None:
             self.compiled = orb.utils.fitmodel.compile_model(
                 self.models, self.models_operation, self.vector.shape[0],
@@ -520,6 +553,7 @@ class FitVector(object):
                     self._get_model_onrange,
                     np.arange(self.vector.shape[0]),
                     self._get_vector_onrange(),
+                    # the fit is not weighted: the covariance is scaled with the residual
                     #sigma=self._get_sigma_onrange(),
                     bounds=bounds,
                     p0=priors_arr,
@@ -561,6 +595,7 @@ class FitVector(object):
                                          keep_gvar=True)
 
 
+            # the residual is computed again because fvec depends on the fit method
             last_diff = fit_results[2]['fvec']
 
             fitted_vector = self._get_model_onrange(
@@ -604,6 +639,7 @@ class FitVector(object):
             returned_data['iter_nb'] = fit.fitter_results['nfev']
 
             ## get fit model
+            # gvars are slow: they are used only if they must be returned
             if self.nogvar and self.compiled is not None:
                 _model, _models = self._get_fitted_models(fit_p)
             else:
@@ -874,6 +910,9 @@ class Model(object):
         return priors
 
     def get_p_bounds(self):
+        """Return the bounds of the free parameters as a dictionary of tuples
+        (min, max). By default, the parameters are not bounded.
+        """
         bounds = dict(self.get_p_free())
         for ikey in bounds:
             bounds[ikey] = (-np.inf, np.inf)
@@ -1022,9 +1061,14 @@ class FilterModel(Model):
         self.p_cov = dict()
 
     def check_input(self):
+        """Nothing to check"""
         pass
 
     def make_guess(self, v):
+        """Nothing to guess
+
+        :param v: Vector to fit
+        """
         pass
 
     def get_model(self, x, p_free=None, return_models=False, return_complex=False):
@@ -1100,6 +1144,13 @@ class ContinuumModel(Model):
         return int(key[6:])
         
     def get_p_val_as_array(self, p_val=None):
+        """Return the coefficients of the polynomial as an array sorted by
+        increasing order.
+
+        :param p_val: Dictionary of parameters, with the same keys as
+          :py:attr:`fit.Model.p_val`. It must be given even if it is written as
+          an optional parameter.
+        """
         if p_val is None:
             if p_val.keys() == self.p_val.keys():
                 p_val = dict(self.p_val)
@@ -1146,9 +1197,15 @@ class ContinuumModel(Model):
             self.unused_keys.pop('poly_guess')
 
     def check_input(self):
+        """Nothing to check"""
         pass
 
     def make_guess(self, v):
+        """Guess the coefficients which are not defined by the user. The guess is
+        based on the median of the vector.
+
+        :param v: Vector to fit
+        """
         for key in list(self.p_val.keys()):
             if self.p_val[key] is None:
                 order = self._get_order_from_key(key)
@@ -1244,8 +1301,9 @@ class LinesModel(Model):
 
     :keyword line_nb: Number of lines.
 
-    :keyword fmodel: Line shape, can be 'gaussian', 'sinc', 'sinc2' or
-      'sincgauss'.
+    :keyword fmodel: Line shape, can be 'gaussian', 'sinc',
+      'sincgauss', 'sincabs', 'sincphased', 'sincgaussphased' or
+      'mertz'.
 
     :keyword amp_def: Definition of the amplitude parameter, can be
       'free', 'fixed' or set to a label that defines its covarying
@@ -1330,9 +1388,19 @@ class LinesModel(Model):
         --i.e. less than 500 steps-- if the line SNR is not too high
         --i.e. < 50--). See :py:meth:`orb.utils.spectrum.sinc1d`.
       
-      * **sinc2**: sinc2 = sqrt(sinc**2.). Can be used for spectra not
-        corrected in phase (where the absolute value of the complex
-        spectrum is taken).
+      * **sincabs**: Absolute value of a sinc. Can be used for spectra
+        not corrected in phase (where the absolute value of the complex
+        spectrum is taken). See
+        :py:meth:`orb.utils.spectrum.sincabs1d`.
+
+      * **sincphased**: Sinc with a phase error given by a 4th
+        parameter: alpha. See
+        :py:meth:`orb.utils.spectrum.sinc1d_phased`.
+
+      * **mertz**: Line shape of an asymmetric interferogram multiplied
+        by a Mertz ramp. The keyword ratio (steps on the shortest side
+        over steps on the longest side) is needed. See
+        :py:meth:`orb.utils.spectrum.mertz1d`.
       
       * **sincgauss**: Convolution of a Gaussian (of width **sigma**) and
         a sinc (FWHM). This line shape has a 4th parameter:
@@ -1341,6 +1409,10 @@ class LinesModel(Model):
         small value of sigma. This can be used to fit resolved lines,
         like e.g. Halpha in absorption or active nucleus with broader
         emission. See :py:meth:`orb.utils.spectrum.sincgauss1d`.
+
+      * **sincgaussphased**: sincgauss line shape with a phase error
+        (alpha is then the 5th parameter). See
+        :py:meth:`orb.utils.spectrum.sincgauss1d_phased`.
       
     """
 
@@ -1405,6 +1477,16 @@ class LinesModel(Model):
         raise Exception('Invalid format for key')
 
     def get_p_val_as_array(self, p_val=None):
+        """Return the parameters of the lines as an array.
+
+        :param p_val: Dictionary of parameters, with the same keys as
+          :py:attr:`fit.Model.p_val`. It must be given even if it is written as
+          an optional parameter.
+
+        :return: An array of shape (number of lines, number of parameters). The
+          parameters are amplitude, position, FWHM then, depending on the model,
+          sigma (sincgauss), alpha (sincphased) or both (sincgaussphased).
+        """
         if p_val is None:
             if p_val.keys() == self.p_val.keys():
                 p_val = dict(self.p_val)
@@ -1442,6 +1524,12 @@ class LinesModel(Model):
         return priors    
 
     def get_p_bounds(self, force_positive_flux=True):
+        """Return the bounds of the free parameters as a dictionary of tuples
+        (min, max). FWHM and sigma must be positive.
+
+        :param force_positive_flux: (Optional) If True, the amplitudes must
+          also be positive (default True).
+        """
         bounds = dict(self.get_p_free())
         for ikey in bounds:
             if 'amp' in ikey:
@@ -1663,10 +1751,18 @@ class LinesModel(Model):
             raise ValueError("'fmodel' must be set")
         
     def _p_val2array(self):
+        """Transform :py:attr:`fit.Model.p_val` to
+        :py:attr:`fit.LinesModel.p_array`. Nothing to convert here because both
+        are in channels.
+        """
         self.p_array = dict(self.p_val)
 
     def _p_array2val(self, p_array=None):
-        """Transform :py:attr:`fit.LinesModel.p_array` to :py:attr:`fit.Model.p_val`."""
+        """Transform :py:attr:`fit.LinesModel.p_array` to :py:attr:`fit.Model.p_val`.
+
+        :param p_array: (Optional) Dictionary of parameters. If None,
+          :py:attr:`fit.LinesModel.p_array` is used (default None).
+        """
         if p_array is None:
             self.p_val = dict(self.p_array)
         else:
@@ -1700,6 +1796,8 @@ class LinesModel(Model):
         mod = None
         models = list()
         
+        # amplitude of the lines are multiplied by the value of multf (e.g. a
+        # filter transmission) at the position of the line
         if multf is not None:
             if isinstance(multf[0], gvar.GVar):
                 multfsp_mean = scipy.interpolate.UnivariateSpline(
@@ -1716,6 +1814,7 @@ class LinesModel(Model):
                     mult_amp = gvar.gvar(
                         multfsp_mean(gvar.mean(self.p_array[self._get_ikey('pos', iline)])),
                         multfsp_sdev(gvar.mean(self.p_array[self._get_ikey('pos', iline)])))
+                # multf has no uncertainty
                 except UnboundLocalError:
                     mult_amp = multfsp(gvar.mean(self.p_array[self._get_ikey('pos', iline)]))
             else:
@@ -1837,12 +1936,22 @@ class Cm1LinesModel(LinesModel):
     :py:attr:`fit.Model.p_dict`)"""
 
     def _w2pix(self, w):
-        """Translate wavenumber to pixels"""        
+        """Translate wavenumber to pixels
+
+        :param w: Wavenumber in cm-1
+
+        :return: Position in pixels (float)
+        """
         return orb.utils.spectrum.fast_w2pix(w, self.axis_min, self.axis_step)
 
 
     def _pix2w(self, pix):
-        """Translate pixel to wavenumber"""
+        """Translate pixel to wavenumber
+
+        :param pix: Position in pixels
+
+        :return: Wavenumber in cm-1
+        """
         return orb.utils.spectrum.fast_pix2w(pix, self.axis_min, self.axis_step)
 
     def _get_pos_cov_operation(self):
@@ -1851,7 +1960,10 @@ class Cm1LinesModel(LinesModel):
                                                     / (1. + vel / orb.constants.LIGHT_VEL_KMS))
          
     def _p_val2array(self):
-        """Transform :py:attr:`fit.Model.p_val` to :py:attr:`fit.LinesModel.p_array`"""
+        """Transform :py:attr:`fit.Model.p_val` to :py:attr:`fit.LinesModel.p_array`
+
+        :return: Dictionary of parameters in channels
+        """
         # get lines pos / fwhm
         # convert pos cm-1->pix
         # convert fwhm cm-1->pix
@@ -1880,7 +1992,13 @@ class Cm1LinesModel(LinesModel):
         return self.p_array
 
     def _p_array2val(self, p_array=None):
-        """Transform :py:attr:`fit.LinesModel.p_array` to :py:attr:`fit.Model.p_val`."""
+        """Transform :py:attr:`fit.LinesModel.p_array` to :py:attr:`fit.Model.p_val`.
+
+        :param p_array: (Optional) Dictionary of parameters in channels. If
+          None, :py:attr:`fit.LinesModel.p_array` is used (default None).
+
+        :return: Dictionary of parameters in cm-1 and km/s
+        """
         if p_array is None:
             p_array = dict(self.p_array)
             
@@ -1980,6 +2098,12 @@ class Params(orb.core.Params):
     """
     # parameters cannot be modified when accessed by attribute
     def __setattr__(self, key, value):
+        """Attributes are read-only: use Params[key] = value to set a parameter.
+
+        :param key: Parameter key
+
+        :param value: Parameter value
+        """
         raise Exception('Parameter is read-only')
 
     
@@ -1988,12 +2112,36 @@ class Params(orb.core.Params):
 #### CLASS InputParams ######################
 #############################################
 class InputParams(object):
+    """Manage the input parameters for :py:class:`orb.fit.FitVector` when the
+    positions are in channels.
+
+    The models are added with the methods :py:meth:`add_lines_model` and
+    :py:meth:`add_continuum_model`. Then :py:meth:`convert` gives a
+    dictionary which can be pickled.
+    """
 
     # simulate the use of this class as a dict converted class
-    def __getitem__(self, key): return getattr(self, key)
-    def __setitem__(self, key, value): return setattr(self, key, value)    
+    def __getitem__(self, key):
+        """Implement self[key] as an access to the attributes, so that an instance
+        can be used like the dictionary returned by :py:meth:`convert`.
+
+        :param key: Name of the attribute
+        """
+        return getattr(self, key)
+    def __setitem__(self, key, value):
+        """Implement self[key] = value
+
+        :param key: Name of the attribute
+
+        :param value: Value of the attribute
+        """
+        return setattr(self, key, value)    
        
     def __init__(self, step_nb):
+        """Init class.
+
+        :param step_nb: Number of channels of the vector to fit.
+        """
         self.params = list()
         self.models = list()
         
@@ -2009,6 +2157,14 @@ class InputParams(object):
         self.set_signal_range(self.axis_min, self.axis_max)
         
     def append_model(self, model, operation, params):
+        """Add a model. Each model can be added only once.
+
+        :param model: Model class (not an instance)
+
+        :param operation: 'add' or 'mult', see :py:class:`orb.fit.FitVector`
+
+        :param params: Parameters of the model
+        """
         if self.has_model(model):
             raise orb.utils.err.FitInputError('{} already added'.format(model))
         self.models.append([model, operation])
@@ -2017,6 +2173,12 @@ class InputParams(object):
         self.allparams.update(params)
 
     def set_signal_range(self, rmin, rmax):    
+        """Set the range of the vector considered in the fit.
+
+        :param rmin: Lower limit, in the unit of the axis
+
+        :param rmax: Upper limit, in the unit of the axis
+        """
         if (not (self.axis_min <= rmin < rmax)
             or not (rmin < rmax <= self.axis_max)):
             raise orb.utils.err.FitInputError('Check rmin and rmax values. Must be between {} and {}'.format(self.axis_min, self.axis_max))
@@ -2031,14 +2193,28 @@ class InputParams(object):
         self.check_signal_range()
 
     def has_model(self, model):
+        """Return True if the model has already been added.
+
+        :param model: Model class
+        """
         for imod in self.models:
             if model == imod[0]: return True
         return False
 
     def check_signal_range(self):
+        """Check the signal range. Nothing to check here."""
         pass
 
     def clean_kwargs(self, kwargs, params):
+        """Remove the parameters already used by a model from the kwargs, so that
+        the remaining ones can be detected.
+
+        :param kwargs: Dictionary of keyword arguments (modified in place)
+
+        :param params: Parameters of the model
+
+        :return: The cleaned kwargs
+        """
         # remove used params from kwargs
         for key in list(params.keys()):
             if key in kwargs:
@@ -2047,6 +2223,9 @@ class InputParams(object):
 
     def convert(self):
         """Convert class to a pickable dict object
+
+        :return: A dictionary. The gvars are replaced by couples of mean and
+          sdev.
         """
         raw = dict()
         raw['models'] = list(self.models)
@@ -2067,6 +2246,14 @@ class InputParams(object):
         return raw
    
     def add_continuum_model(self, **kwargs):
+        """Add a :py:class:`~orb.fit.ContinuumModel`. The default continuum is a
+        constant.
+
+        :param kwargs: Parameters of the model: poly_order and poly_guess. The
+          unknown parameters are ignored.
+
+        :return: The kwargs which are not used by the model.
+        """
         params = Params()
         params['poly_order'] = 0
         params['poly_guess'] = None
@@ -2083,6 +2270,20 @@ class InputParams(object):
         return self.clean_kwargs(kwargs, params)
 
     def _check_lines_params(self, kwargs, fwhm_guess, lines):
+        """Check and complete the parameters of the lines model given by the user.
+
+        Single values are repeated for each line. For the sincgauss models, the
+        broadening guess is the quadratic sum of the broadening given by the
+        user and of the broadening due to the apodization.
+
+        :param kwargs: Parameters given by the user
+
+        :param fwhm_guess: FWHM guess, in the unit of the axis
+
+        :param lines: Positions of the lines, in the unit of the axis
+
+        :return: A :py:class:`~orb.fit.Params` instance
+        """
         # check user defined params (kwargs)
         params = Params()
         params.update(kwargs)
@@ -2157,6 +2358,16 @@ class InputParams(object):
         return params
     
     def add_lines_model(self, lines, fwhm_guess, **kwargs):
+        """Add a :py:class:`~orb.fit.LinesModel` and a continuum model.
+
+        :param lines: Positions of the lines in channels
+
+        :param fwhm_guess: FWHM guess in channels
+
+        :param kwargs: Parameters of both models
+
+        :return: The kwargs which are not used by the models.
+        """
         
         lines = np.array(lines)
 
@@ -2207,7 +2418,25 @@ class Cm1InputParams(InputParams):
                  theta_proj, theta_orig, apodization, zpd_index,
                  filter_name):
 
-        """
+        """Init class.
+
+        :param step: Step size in nm
+
+        :param order: Folding order
+
+        :param step_nb: Number of steps
+
+        :param nm_laser: Calibration laser wavelength in nm
+
+        :param theta_proj: Incident angle of projection in degrees
+
+        :param theta_orig: Real incident angle in degrees
+
+        :param apodization: Apodization level (1 if not apodized)
+
+        :param zpd_index: Index of the ZPD in the interferogram
+
+        :param filter_name: Filter name or path to a filter file
 
         .. note:: A distinction is made between the incident angle of
           projection and the real incident angle because the incident
@@ -2257,6 +2486,12 @@ class Cm1InputParams(InputParams):
         self.filterfile = FilterFile(self.base_params.filter_name)
 
     def _get_sigma_cov_vel(self, fwhm_guess_cm1, lines_cm1):
+        """Return the broadening due to the apodization in km/s for each line.
+
+        :param fwhm_guess_cm1: FWHM in cm-1
+
+        :param lines_cm1: Positions of the lines in cm-1
+        """
         if self.base_params.apodization == 1.:
             sigma_cov_vel = [0] * np.size(lines_cm1) # km/s
         else:
@@ -2268,6 +2503,16 @@ class Cm1InputParams(InputParams):
 
         
     def add_lines_model(self, lines, **kwargs):
+        """Add a :py:class:`~orb.fit.Cm1LinesModel` and a continuum model. The FWHM
+        guess is computed from the observation parameters.
+
+        :param lines: List of lines: names or wavenumbers in cm-1
+
+        :param kwargs: Parameters of both models, see
+          :py:class:`~orb.fit.LinesModel`
+
+        :return: The kwargs which are not used by the models.
+        """
 
         # guess lines
         lines_cm1 = list()
@@ -2290,9 +2535,11 @@ class Cm1InputParams(InputParams):
         # guess sigma from apodization
         sigma_cov_vel = self._get_sigma_cov_vel(fwhm_guess_cm1, lines_cm1)
 
+        # not used: the guess is computed in _check_lines_params
         sigma_guess = np.copy(sigma_cov_vel)
 
         # guess ratio
+        # ratio of the shortest side over the longest side of the interferogram
         ratio = (float(self.base_params.zpd_index)
                  / float(self.base_params.step_nb - self.base_params.zpd_index))
 
@@ -2331,6 +2578,11 @@ class Cm1InputParams(InputParams):
         return self.clean_kwargs(kwargs, all_params)
 
     def add_filter_model(self, **kwargs):
+        """Add a :py:class:`~orb.fit.FilterModel`. It multiplies the models which
+        have already been added.
+
+        :param kwargs: Parameters of the model
+        """
 
         if self.base_params.filter_name is None:
             raise orb.utils.err.FitInputError('filter_name is None')
@@ -2365,6 +2617,9 @@ class Cm1InputParams(InputParams):
         self.clean_kwargs(kwargs, all_params)
         
     def check_signal_range(self):
+        """Warn the user if the filter is part of the model and is not entirely in
+        the signal range.
+        """
         if self.has_model(FilterModel):
             filter_bandpass = self.filterfile.get_filter_bandpass_cm1()
             if (min(self.signal_range_cm1) > min(filter_bandpass)
@@ -2373,11 +2628,20 @@ class Cm1InputParams(InputParams):
 
 
     def set_signal_range(self, rmin, rmax):
+        """Set the range of the spectrum considered in the fit.
+
+        :param rmin: Minimum wavenumber in cm-1
+
+        :param rmax: Maximum wavenumber in cm-1
+        """
         InputParams.set_signal_range(self, rmin, rmax)
         self.signal_range_cm1 = (rmin, rmax)
 
 
     def convert(self):
+        """Convert class to a pickable dict object which also contains the
+        description of the axis. See :py:meth:`orb.fit.InputParams.convert`.
+        """
         raw = InputParams.convert(self)
         raw['signal_range_cm1'] = self.signal_range_cm1
         raw['axis_min'] = self.axis_min
@@ -2392,8 +2656,28 @@ class Cm1InputParams(InputParams):
 ################################################
 
 class OutputParams(Params):
+    """Results of a fit. All the results are the elements of a dictionary, see
+    :py:func:`orb.fit.fit_lines_in_spectrum` for their description. The
+    most important ones are displayed when the instance is printed.
+    """
 
     def translate(self, inputparams, fitvector, nogvar=False):
+        """Compute the physical parameters (velocity, broadening, flux, SNR) from
+        the raw results of :py:class:`~orb.fit.FitVector`.
+
+        :param inputparams: :py:class:`~orb.fit.InputParams` instance or its
+          converted dictionary
+
+        :param fitvector: :py:class:`~orb.fit.FitVector` instance
+
+        :param nogvar: (Optional) If True, no gvar are returned (default
+          False).
+
+        :return: self
+
+        .. note:: The flux is computed with a FWHM in angstrom: if the
+          amplitude is in erg/cm2/s/A, the flux is in erg/cm2/s.
+        """
         if isinstance(inputparams, InputParams):
             inputparams = inputparams.convert()
             
@@ -2455,7 +2739,9 @@ class OutputParams(Params):
             (all_params.shape[0]//line_nb, line_nb)).T
 
 
-        # compute vel err
+        # get the uncertainties
+        # from now on line_params contains (height, amplitude, position, fwhm,
+        # sigma) for each line
         line_params_err = fitvector.models[0].get_p_val_as_array(
             self[fit_params_err_key][0])
 
@@ -2504,6 +2790,8 @@ class OutputParams(Params):
             self['velocity'] = gvar.mean(velocity)
             self['velocity_err'] = gvar.sdev(velocity)
 
+            # the measured broadening is the quadratic sum of the real broadening
+            # and of the broadening due to the apodization
             # compute broadening
             sigma_total_kms = line_params[:,4]
             sigma_apod_kms = orb.utils.fit.sigma2vel(
@@ -2584,6 +2872,8 @@ class OutputParams(Params):
         
     def convert(self):
         """Convert class to a raw pickable format
+
+        :return: A dictionary without gvars
         """
         raw = dict()
         for ipar in list(self.keys()):
@@ -2640,15 +2930,26 @@ class OutputParams(Params):
         return comps
     
     def plot(self, *args, **kwargs):
-        """Plot fitted spectrum. Convenient wrapper around pyplot.plot() function""" 
+        """Plot fitted spectrum. Convenient wrapper around pyplot.plot() function
+
+        :param args: Args of pyplot.plot()
+        :param kwargs: Kwargs of pyplot.plot()
+        """
         self.get_spectrum().plot(*args, **kwargs)
         
     def plot_residual(self, *args, **kwargs):
-        """Plot residual. Convenient wrapper around pyplot.plot() function""" 
+        """Plot residual. Convenient wrapper around pyplot.plot() function
+
+        :param args: Args of pyplot.plot()
+        :param kwargs: Kwargs of pyplot.plot()
+        """
         self.get_residual().plot(*args, **kwargs)
         
     def __repr__(self):
-        """Called by repr() and print() to display the most important results of the fit."""
+        """Called by repr() and print() to display the most important results of the fit.
+
+        :return: A string
+        """
         lines_nm = 1e7/gvar.mean(self['pos_guess'])
         lines = list()
         for iline in lines_nm:
@@ -2697,14 +2998,23 @@ def _fit_lines_in_spectrum(spectrum, ip, fit_tol=1e-10,
 
     :param max_iter: (Optional) Maximum number of iterations (default None)
 
-    :param nogvar: (Optional) No gvar are returned. 
+    :param nogvar: (Optional) No gvar are returned.
+
+    :param vector_err: (Optional) Uncertainty on the spectrum. It is used to
+      compute the chi2 but not to weight the fit (default None).
 
     :param force_positive_flux: (Optional) Force line fluxes and
       amplitudes to be positive.
-        
+
+    :param nofit: (Optional) If True, the parameters are not fitted: the
+      results are computed from the guess (default False).
+
     :param kwargs: (Optional) Model parameters that must be changed in
       the InputParams instance.
 
+    :return: An :py:class:`~orb.fit.OutputParams` instance, or an empty list
+      if the fit failed. See :py:func:`~orb.fit.fit_lines_in_spectrum` for
+      its content.
     """
     if isinstance(ip, InputParams):
         rawip = ip.convert()
@@ -2712,6 +3022,8 @@ def _fit_lines_in_spectrum(spectrum, ip, fit_tol=1e-10,
 
     rawip['params'] = orb.utils.fit.pick2paramslist(rawip['params'])
 
+    # only the parameters already defined in the prepared input can be
+    # changed
     for iparams in rawip['params']:
         for key in iparams:
             if key in kwargs:
@@ -2750,40 +3062,45 @@ def _prepare_input_params(step_nb, lines, step, order, nm_laser,
                           **kwargs):    
     """Prepare input parameters
 
-    :param step_nb: Number of steps of the spectrum
-    
-    :param lines: Positions of the lines in nm/cm-1
+     :param step_nb: Number of steps of the spectrum
 
-    :param step: Step size in nm
+     :param lines: Positions of the lines in nm/cm-1
 
-    :param order: Folding order
+     :param step: Step size in nm
 
-    :param nm_laser: Calibration laser wavelength in nm.
+     :param order: Folding order
 
-    :param theta_proj: Projected incident angle of the spectrum in
-      degrees. If the spectrum is not calibrated in wavenumber this
-      angle is the incident angle of the spectrum. If the spectrum is
-      wavenumber calibrated then theta_orig must be set to the real
-      incident angle of the spectrum.
+     :param nm_laser: Calibration laser wavelength in nm.
 
-    :param zpd_index: Index of the ZPD in the interferogram.
-    
-    :param apodization: (Optional) Apodization level. Permit to separate the
-      broadening due to the apodization and the real line broadening
-      (see 'broadening' output parameter, default 1.).
+     :param theta_proj: Projected incident angle of the spectrum in
+       degrees. If the spectrum is not calibrated in wavenumber this
+       angle is the incident angle of the spectrum. If the spectrum is
+       wavenumber calibrated then theta_orig must be set to the real
+       incident angle of the spectrum.
 
-    :param filter_name: (Optional) Filter file path (default
-      None).
+     :param zpd_index: Index of the ZPD in the interferogram.
 
-   :param theta_orig: (Optional) Real incident angle (in degrees) of
-     the spectrum. Must be set if the spectrum has been calibrated
-     i.e. prjetected on a new wavenumber axis (If None, the spectrum
-     is considered to be uncalibrated and the original theta is set
-     equal to the projected theta theta_proj) (default None).
+    :param wavenumber: (Optional) Must be True: spectra in wavelength are
+      not handled anymore (default True).
 
-    :param kwargs: (Optional) Fitting parameters of
-      :py:class:`orb.fit.Cm1LinesInput` or
-      :py:class:`orb.fit.FitVector`.
+     :param apodization: (Optional) Apodization level. Permit to separate the
+       broadening due to the apodization and the real line broadening
+       (see 'broadening' output parameter, default 1.).
+
+     :param filter_name: (Optional) Filter file path (default
+       None).
+
+    :param theta_orig: (Optional) Real incident angle (in degrees) of
+      the spectrum. Must be set if the spectrum has been calibrated
+      i.e. projected on a new wavenumber axis (If None, the spectrum
+      is considered to be uncalibrated and the original theta is set
+      equal to the projected theta theta_proj) (default None).
+
+     :param kwargs: (Optional) Fitting parameters of
+       :py:class:`orb.fit.Cm1LinesModel` or
+       :py:class:`orb.fit.FitVector`.
+
+    :return: A :py:class:`~orb.fit.Cm1InputParams` instance.
     """
     if wavenumber:
         inputparams = Cm1InputParams
@@ -2825,10 +3142,8 @@ def fit_lines_in_spectrum(spectrum, lines, step, order, nm_laser,
     
     """Fit lines in spectrum
 
-    .. warning:: If spectrum is in wavenumber (option wavenumber set
-      to True) input and output unit will be in cm-1. If spectrum is
-      in wavelength (option wavenumber set to False) input and output
-      unit will be in nm.
+    .. warning:: The spectrum must be in wavenumber: input and output
+      units are in cm-1. Spectra in wavelength are not handled anymore.
 
     :param spectrum: Spectrum to fit
 
@@ -2840,11 +3155,13 @@ def fit_lines_in_spectrum(spectrum, lines, step, order, nm_laser,
 
     :param nm_laser: Calibration laser wavelength in nm.
 
-    :param theta_proj: Projected incident angle of the spectrum in
+    :param theta: Projected incident angle of the spectrum in
       degrees.
-      
+
     :param zpd_index: Index of the ZPD in the interferogram.
-    
+
+    :param wavenumber: (Optional) Must be True (default True).
+
     :param apodization: (Optional) Apodization level. Permit to separate the
       broadening due to the apodization and the real line broadening
       (see 'broadening' output parameter, default 1.).
@@ -2856,33 +3173,37 @@ def fit_lines_in_spectrum(spectrum, lines, step, order, nm_laser,
       None).
 
     :param velocity_range: (Optional) Range of velocity to check
-      around the shift_guess value. If not None, a brute force
-      algorithm is used to find the best velocity value. If more than
-      one shift_guess is given (e.g. if lines are have different
-      velocities, the mean velocity will be used as an initial
-      velocity guess). The quality of this guess depends strongly on
-      the spectrum noise. Try avoid using it with low a SNR spectrum.
+      around the shift_guess value. Not implemented anymore, must be
+      None (default None). See
+      :py:meth:`orb.fft.Spectrum.estimate_parameters` to estimate the
+      velocity.
 
     :param compute_mcmc_error: (Optional) Not implemented anymore, must
       be False.
 
     :param max_iter: (Optional) Maximum number of iterations (default None)
 
+    :param force_positive_flux: (Optional) If True, the amplitudes of the
+      lines are constrained to be positive (default True).
+
+    :param nofit: (Optional) If True, the parameters are not fitted: the
+      results are computed from the guess (default False).
+
     :param kwargs: (Optional) Fitting parameters of
-      :py:class:`orb.fit.Cm1LinesInput` or
+      :py:class:`orb.fit.Cm1LinesModel` or
       :py:class:`orb.fit.FitVector`.
 
     :return: a dictionary containing:
 
       * all the fit parameters [key: 'fit_params']
-    
+
       * lines parameters [key: 'lines_params'] Lines parameters are
         given as an array of shape (lines_nb, 5). The order of the 5
         parameters for each lines is [height at the center of the
         line, amplitude, position, fwhm, sigma]. Position and FWHM are given
         in nm/cm-1 depending on the input unit (i.e. nm if wavenumber
         is False and cm-1 if wavenumber is True)
-      
+
       * lines parameters errors [key: 'lines_params_err']
 
       * velocity [key: 'velocity'] Velocity of the lines in km/s
@@ -2891,19 +3212,29 @@ def fit_lines_in_spectrum(spectrum, lines, step, order, nm_laser,
         the lines in km/s
 
       * residual [key: 'residual']
-      
+
       * chi-square [key: 'chi2']
 
       * reduced chi-square [key: 'rchi2']
 
       * SNR [key: 'snr']
 
-      * continuum parameters [key: 'cont_params']
+      * continuum parameters: second element of 'fit_params' (the first
+        one contains the parameters of the lines)
 
       * fitted spectrum [key: 'fitted_vector']
 
-      * log(Gaussian Bayes Factor) [key: 'logGBF']
-   
+      * flux [key: 'flux'] and flux error [key: 'flux_err']. In erg/cm2/s
+        if the spectrum is in erg/cm2/s/A.
+
+      * broadening [key: 'broadening'] and its error
+        [key: 'broadening_err'] in km/s. The broadening due to the
+        apodization is removed.
+
+      * Bayesian information criterion [key: 'BIC']
+
+      * log(Gaussian Bayes Factor) [key: 'logGBF']. Not computed anymore,
+        always set to nan.
     """
     all_args = dict(locals()) # used in case fit is retried (must stay
                               # at the very beginning of the function
@@ -2990,11 +3321,13 @@ def fit_lines_in_vector(vector, lines, fwhm_guess, fit_tol=1e-10,
 
       * SNR [key: 'snr']
 
-      * continuum parameters [key: 'cont_params']
+      * continuum parameters: second element of 'fit_params' (the first
+        one contains the parameters of the lines)
 
       * fitted spectrum [key: 'fitted_vector']
 
-      * log(Gaussian Bayes Factor) [key: 'logGBF']
+      * log(Gaussian Bayes Factor) [key: 'logGBF']. Not computed anymore,
+        always set to nan.
    
     """
     ip = InputParams(vector.shape[0])
@@ -3050,7 +3383,7 @@ def create_cm1_lines_model_raw(lines_cm1, amp, step, order, step_nb, corr,
       0.)
 
     :param fmodel: (Optional) Lines model. Can be 'gaussian', 'sinc',
-      'sincgauss', 'sincphased', 'sincgaussphased' (default sincgauss).
+      'sincgauss', 'sincphased', 'sincgaussphased' (default sinc).
 
     """
     NM_LASER = 543.5 # can be anything
@@ -3066,6 +3399,8 @@ def create_cm1_lines_model_raw(lines_cm1, amp, step, order, step_nb, corr,
         else: raise Exception('param size must be 1 or {} but is {}'.format(
                 np.size(lines_cm1), np.size(param)))
         
+    # all the parameters are covarying with one group by line, so that they
+    # are defined in physical units (e.g. the position by a velocity)
     pos_def, pos_cov = get_defguess(vel)
     model_params = {
         'step_nb':step_nb,
@@ -3122,10 +3457,10 @@ def create_cm1_lines_model(lines_cm1, amp, step, order, resolution,
                            fmodel='sincgauss', ratio=0.25):
     """Return a simple emission-line spectrum model in cm-1
 
-    :param lines: lines in cm-1
-    
+    :param lines_cm1: lines in cm-1
+
     :param amp: Amplitude (must have the same size as lines)
-    
+
     :param step: Step size
 
     :param order: Folding order
@@ -3133,10 +3468,10 @@ def create_cm1_lines_model(lines_cm1, amp, step, order, resolution,
     :param resolution: Resolution of the spectrum
 
     :param theta: Incident angle
-    
+
     :param vel: (Optional) Global velocity shift applied to all the
       lines (in km/s, default 0.)
-    
+
     :param sigma: (Optional) Line broadening (in km/s, default 0.)
 
     :param alpha: (Optional) Phase coefficient of the lines (default
@@ -3144,6 +3479,10 @@ def create_cm1_lines_model(lines_cm1, amp, step, order, resolution,
 
     :param fmodel: (Optional) Lines model. Can be 'gaussian', 'sinc',
       'sincgauss', 'sincphased', 'sincgaussphased' (default sincgauss).
+
+    :param ratio: (Optional) Ratio of the number of steps on the shortest
+      side of the interferogram over the number of steps on the longest side
+      (default 0.25).
     """
 
     if np.size(amp) != np.size(lines_cm1):

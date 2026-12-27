@@ -3,6 +3,8 @@
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
 # File: parallel.py
 
+"""Parallel processing based on persistent worker processes."""
+
 ## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
@@ -32,6 +34,13 @@ import numpy as np
 
 # see https://stackoverflow.com/questions/8804830/python-multiprocessing-picklingerror-cant-pickle-type-function
 def run_dill_encoded(payload):
+    """Run a function serialized with dill (executed by the worker).
+
+    :param payload: Tuple (function, arguments) serialized with dill.
+
+    :return: The result of the function. If an exception is raised, the
+      traceback is printed and None is returned.
+    """
     fun, args = dill.loads(payload)
     try:
         return fun(*args)
@@ -39,6 +48,17 @@ def run_dill_encoded(payload):
         print('%s: %s' % (fun, traceback.format_exc()))
 
 def apply_async(pool, fun, args):
+    """Submit a function to a pool. The function is serialized with dill, which
+    accepts more objects than pickle (e.g. lambda and local functions).
+
+    :param pool: multiprocessing.Pool instance.
+
+    :param fun: Function to run.
+
+    :param args: Tuple of the arguments of the function.
+
+    :return: A multiprocessing.pool.AsyncResult instance.
+    """
     payload = dill.dumps((fun, args))
     return pool.apply_async(run_dill_encoded, (payload,))
 
@@ -150,6 +170,7 @@ class JobServer(object):
         logging.debug('parallel processing closed')
 
     def __del__(self):
+        """Stop the workers when the server is destroyed"""
         try:
             self.close()
         except Exception:
@@ -162,10 +183,22 @@ class Job(object):
     calling the instance."""
 
     def __init__(self, job, timeout):
+        """Init the job.
+
+        :param job: multiprocessing.pool.AsyncResult instance.
+
+        :param timeout: Timeout in s. It is stored but not used: there is no
+          limit on the duration of a job.
+        """
         self.job = job
         self.timeout = int(timeout)
 
     def __call__(self):
+        """Wait for the end of the job.
+
+        :return: The result of the function, or None if the job failed (the
+          exception is logged).
+        """
         try:
             return self.job.get()#timeout=self.timeout)
         except Exception:
@@ -174,7 +207,14 @@ class Job(object):
 
 
 def get_ncpus(ncpus):
-    """Return ncpus considering the target ncpus and the hard limits setting"""
+    """Return ncpus considering the target ncpus and the hard limits setting
+
+    :param ncpus: Number of cpus asked for. 0 means all the available cpus.
+
+    :return: The number of cpus to use. It differs from ncpus only if ncpus
+      is 0, a limit is written in /etc/orb-kernels-ncpus and the user is not
+      in the list /etc/orb-kernels-wl.
+    """
     
     WL_PATH = '/etc/orb-kernels-wl' # user white list
     NCPUS_PATH = '/etc/orb-kernels-ncpus' # ncpus limit
@@ -253,6 +293,8 @@ def get_stats_str(js):
     """Return job server informations as a string
 
     :param js: Job server returned by init_pp_server().
+
+    :return: A string
     """
     return 'ncpus: {}, timeout: {}'.format(js.ncpus, js.timeout)
 
@@ -262,7 +304,7 @@ def timed_process(func, timeout, args=list()):
     does not return before.
 
     :param func: Timed func which will be terminated after timeout
-      seconds. must be func(*args, returned_dict). The
+      seconds. must be ``func(*args, returned_dict)``. The
       results of the function must be put in returned_dict.
 
     :param timeout: Timeout in s.

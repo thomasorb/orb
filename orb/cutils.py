@@ -62,7 +62,12 @@ from orb.utils.stats import meansigcut2d, part_value
 
 
 def radians(deg):
-    """Convert degrees to radians"""
+    """Convert degrees to radians
+
+    :param deg: Angle in degrees
+
+    :return: Angle in radians
+    """
     return math.radians(deg)
 
 def robust_average(x, w):
@@ -100,7 +105,10 @@ def fft_filter(a, cutoff, width, lowpass):
         filter_type='low_pass' if lowpass else 'high_pass')
 
 def mean2d(box):
-    """Return the mean of a 2d box (NaNs are skipped)"""
+    """Return the mean of a 2d box (NaNs are skipped)
+
+    :param box: 2d array
+    """
     return np.nanmean(box)
 
 
@@ -110,7 +118,10 @@ def mean2d(box):
 
 def median2d(box):
     """Return the median of a 2d box (NaNs are skipped). If the number of
-    values is even the upper one of the two central values is returned."""
+    values is even the upper one of the two central values is returned.
+
+    :param box: 2d array
+    """
     values = np.sort(box[~np.isnan(box)])
     return values[values.size // 2] if values.size > 0 else np.nan
 
@@ -137,6 +148,7 @@ def sigmaclip(x, sigma, min_values):
 
 def dft(a, x):
     """Discret Fourier Transform of a real vector at any position. See
+
     :py:func:`orb.utils.fft.indft` for the inverse transform.
 
     :param a: regularly sampled interferogram.
@@ -145,23 +157,34 @@ def dft(a, x):
       range(size(a)), this function is equivalent to an fft. Note that
       the fft is of course much faster to compute. This vector may
       have any length.
+
+    :return: Complex spectrum (same size as x)
     """
     return orb.utils.fft._dft(np.ascontiguousarray(a, dtype=float),
                               np.ascontiguousarray(x, dtype=float), -1.)
 
 def complex_dft(a, x):
-    """Same as :py:func:`~dft` for a complex vector"""
+    """Same as :py:func:`~dft` for a complex vector
+
+    :param a: Complex vector
+    :param x: Positions of the output samples
+
+    :return: Complex vector (same size as x)
+    """
     angle = -2j * math.pi * np.outer(x, np.arange(a.size)) / a.size
     return np.dot(np.exp(angle), a)
 
 def nanbin_image(im, binning):
     """Mean image binning robust to NaNs. Unlike
+
     :py:func:`orb.utils.image.nanbin_image` (mean of the means of the
     columns), all the valid pixels of a bin have the same weight.
 
     :param im: Image to bin
 
     :param binning: Binning factor (must be an integer)
+
+    :return: Binned image
     """
     dimx, dimy = im.shape[0] // binning, im.shape[1] // binning
     boxes = im[:dimx * binning, :dimy * binning].reshape(
@@ -190,6 +213,8 @@ def point_inside_polygon(x, y, poly):
     :param y: Y position of the point
 
     :param poly: Polygon, a list of (x,y) pairs.
+
+    :return: True if the point is inside the polygon
     """
     inside = False
     p1x, p1y = poly[-1]
@@ -207,6 +232,9 @@ def map_me(frame):
     The more fringes the best are the results.
 
     :param frame: laser frame.
+
+    :return: Map of the modulation efficiency. It is estimated between two
+      successive extrema along the second axis.
     """
     me = np.full_like(frame, np.nan)
     for ii in range(frame.shape[0]):
@@ -246,6 +274,8 @@ def im2rgba(im, mpl_colorbar, vmin, vmax, xmin, xmax, ymin, ymax,
     :param computed_pixels: Array giving the already computed pixels
     :param last_arr8: If not None, last computed array (it is modified).
     :param res: (Optional) Lookup table resolution (default 1000)
+
+    :return: RGBA array of shape (dimy, dimx, 4) (8 bits unsigned integers). NaNs are white.
     """
     color_mapper = mpl_colorbar.to_rgba(
         np.linspace(vmin, vmax, res), alpha=None, bytes=True)
