@@ -770,14 +770,14 @@ def transform_frame(frame, x_min, x_max, y_min, y_max,
         output_shape = (x_size, y_size) # accelerate the process (unused
                                         # data points are not computed)
 
-        sections.append(ndimage.interpolation.geometric_transform(
+        sections.append(ndimage.geometric_transform(
             frame, mapping, extra_arguments=(transx, transy,
                                              x_min[i], y_min[i]),
             output_shape=output_shape,
             order=interp_order, mode='constant', cval=fill_value))
 
         if mask is not None:
-            sections_mask.append(ndimage.interpolation.geometric_transform(
+            sections_mask.append(ndimage.geometric_transform(
                 mask, mapping, extra_arguments=(transx, transy,
                                                 x_min[i], y_min[i]),
                 output_shape=output_shape,
@@ -817,7 +817,7 @@ def shift_frame(frame, dx, dy, x_min, x_max,
        stars use order 1 (linear interpolation).
     """
     z = frame[x_min:x_max, y_min:y_max]
-    interp = ndimage.interpolation.shift(z, [-dx, -dy], order=order, 
+    interp = ndimage.shift(z, [-dx, -dy], order=order, 
                                          mode='constant', cval=fill_value, 
                                          prefilter=True)
     return interp
@@ -843,7 +843,7 @@ def high_pass_diff_image_filter(im, deg=1):
       filter. Must be > 0 (default 1).
     """
     lp_im = low_pass_image_filter(im, deg=deg)
-    return lp_im - scipy.ndimage.filters.median_filter(lp_im, size=(5,5))
+    return lp_im - scipy.ndimage.median_filter(lp_im, size=(5,5))
 
 def low_pass_image_filter(im, deg):
     """Return a low pass filtered image using a gaussian kernel.
