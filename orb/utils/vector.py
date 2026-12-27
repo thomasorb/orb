@@ -23,6 +23,7 @@
 import logging
 import numpy as np
 import math
+import numba
 from scipy import interpolate, signal
 
 import orb.utils.spectrum
@@ -357,6 +358,26 @@ def interpolate_axis(a, new_axis, deg, old_axis=None, fill_value=np.nan):
     return result
 
 
+@numba.njit(cache=True)
+def _robust_unwrap(vec, dis):
+    """Compiled core of :py:func:`robust_unwrap`"""
+    nvec = np.fmod(vec, dis)
+    last = np.nan
+    for i in range(nvec.size):
+        if np.isnan(nvec[i]): continue
+        if np.isnan(last): # first valid value
+            if abs(nvec[i] - dis) < abs(nvec[i]):
+                nvec[i] -= dis
+        else:
+            nvec[i] = last + np.fmod(nvec[i] - last, dis)
+            if abs(nvec[i] - last - dis) < abs(nvec[i] - last):
+                nvec[i] -= dis
+            elif abs(nvec[i] - last + dis) < abs(nvec[i] - last):
+                nvec[i] += dis
+        last = nvec[i]
+    return nvec
+
+
 def robust_unwrap(vec, dis):
     """Unwrap a vector with a given discontinuity. Robust to nans.
 
@@ -369,29 +390,16 @@ def robust_unwrap(vec, dis):
     """
     orb.utils.validate.is_1darray(vec)
     
-    nvec = np.copy(vec)
+    vec = vec.astype(float)
+    nvec = _robust_unwrap(vec, float(dis))
 
-    nvec = np.fmod(nvec, dis)
-    last = None
-    for i in range(nvec.size):
-        if not np.isnan(nvec[i]):
-            if last is not None:
-                nvec[i] = last + np.fmod(nvec[i] - last, dis)
-                if np.abs(nvec[i] - last - dis) < np.abs(nvec[i] - last):
-                    nvec[i] -= dis
-                elif np.abs(nvec[i] - last + dis) < np.abs(nvec[i] - last):
-                    nvec[i] += dis
-                
-                last = float(nvec[i])
-            else:
-                last = np.fmod(nvec[i], dis)
-                if np.abs(last - dis) < np.abs(last):
-                    last -= dis
-                
-                nvec[i] = last
-            # validation
-            check = (nvec[i] - vec[i]) / dis # should be an integer
-            if not np.isclose(check, round(check)): raise RuntimeError('unwrapped value {} is not close to the original value {} modulo {}'.format(nvec[i], vec[i], dis))
+    # validation
+    ok = ~np.isnan(nvec)
+    check = (nvec[ok] - vec[ok]) / dis # should be integers
+    bad = ~np.isclose(check, np.round(check))
+    if np.any(bad):
+        i = np.nonzero(ok)[0][np.argmax(bad)]
+        raise RuntimeError('unwrapped value {} is not close to the original value {} modulo {}'.format(nvec[i], vec[i], dis))
     return nvec
 
 

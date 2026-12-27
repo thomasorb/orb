@@ -46,6 +46,7 @@ import orb.utils.fft
 import orb.constants
 import orb.utils.spectrum
 import orb.utils.fit
+import orb.utils.fitmodel
 import orb.utils.stats
 import orb.utils.validate
 import orb.utils.err
@@ -78,6 +79,11 @@ class FitVector(object):
 
     max_fev = 5000
     fit_tol = None
+
+    compiled = None
+    """Compiled version of the combined models (see
+    :py:mod:`orb.utils.fitmodel`). None if the models cannot be
+    compiled."""
     
     def __init__(self, vector, models, params, 
                  fit_tol=1e-8, signal_range=None, 
@@ -382,6 +388,10 @@ class FitVector(object):
 
         :param *all_p_free: Vector of free parameters.
         """
+        if self.compiled is not None:
+            return self.compiled.get_model(
+                np.array(all_p_free, dtype=float), self._get_channels_range())
+
         all_p_free = self._all_p_arr2dict(all_p_free)
         
         out = self.get_model(all_p_free, x=x)
@@ -394,6 +404,50 @@ class FitVector(object):
                 out[0][np.min(self.signal_range):np.max(self.signal_range)],
                 out[1][np.min(self.signal_range):np.max(self.signal_range)]))
             
+
+    def _get_channels_range(self):
+        """Return the signal range as a tuple (min, max)"""
+        return int(np.min(self.signal_range)), int(np.max(self.signal_range))
+
+    def _get_jacobian_onrange(self, x, *all_p_free):
+        """Return the derivatives of the model with respect to the free
+        parameters in the signal range. Can only be used if the
+        models are compiled.
+
+        .. note:: This function has been defined only to be used with
+          scipy.optimize.curve_fit.
+
+        :param x: Not used.
+
+        :param *all_p_free: Vector of free parameters.
+        """
+        return self.compiled.get_jacobian(
+            np.array(all_p_free, dtype=float), self._get_channels_range())
+
+    def _get_fitted_models(self, fit_p):
+        """Return the fitted model and its components without their
+        uncertainties. Same output as :py:meth:`fit.FitVector.get_model`
+        with return_models set to True. Can only be used if the models
+        are compiled.
+
+        :param fit_p: dict of the fitted free parameters.
+        """
+        p_arr = np.empty(len(self.all_keys_index), dtype=float)
+        for key in self.all_keys_index:
+            p_arr[self.all_keys_index[key]] = gvar.mean(fit_p[key])
+        model, lines, continuum = self.compiled.get_components(p_arr)
+
+        models = dict()
+        for imodel, ip_free in zip(self.models, self._all_p_dict2list(fit_p)):
+            if isinstance(imodel, LinesModel):
+                icomp = lines
+            elif isinstance(imodel, ContinuumModel):
+                icomp = continuum
+            else:
+                icomp = imodel.get_model(
+                    np.arange(self.vector.shape[0], dtype=float), ip_free)
+            models[imodel.__class__.__name__] = icomp
+        return model, models
 
     def _get_vector_onrange(self):
         """Return the part of the vector contained in the signal
@@ -452,6 +506,16 @@ class FitVector(object):
             upper_bounds_arr[self.all_keys_index[key]] = bounds_dict[key][1]
         bounds = (lower_bounds_arr, upper_bounds_arr)
 
+        if self.vector_imag is None and self.signal_range is not None:
+            self.compiled = orb.utils.fitmodel.compile_model(
+                self.models, self.models_operation, self.vector.shape[0],
+                self.all_keys_index)
+
+        if self.compiled is not None:
+            jac = self._get_jacobian_onrange
+        else:
+            jac = None # finite differences
+
         if not self.nofit:
             try:
                 fit_results = scipy.optimize.curve_fit(
@@ -461,6 +525,7 @@ class FitVector(object):
                     #sigma=self._get_sigma_onrange(),
                     bounds=bounds,
                     p0=priors_arr,
+                    jac=jac,
                     #ftol=5e-6, xtol=5e-6,
                     method='trf',
                     full_output=True,
@@ -541,9 +606,12 @@ class FitVector(object):
             returned_data['iter_nb'] = fit.fitter_results['nfev']
 
             ## get fit model
-            _model, _models = self.get_model(
-                fit_p,
-                return_models=True)
+            if self.nogvar and self.compiled is not None:
+                _model, _models = self._get_fitted_models(fit_p)
+            else:
+                _model, _models = self.get_model(
+                    fit_p,
+                    return_models=True)
             if self.vector_imag is not None:
                 _model = orb.utils.vector.float2complex(_model)
                 for ikey in _models:

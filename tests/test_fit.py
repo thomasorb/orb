@@ -127,7 +127,12 @@ def test_fit_recovers_parameters():
 def test_fit_constraints(check_fit, case):
     spectrum = _sim_spectrum()
     fit = spectrum.fit(LINES, fmodel='sinc', **case)
-    check_fit(fit)
+    # The filter function is interpolated linearly between the
+    # channels and the best shift falls here exactly on a channel,
+    # where its derivative is not continuous: the uncertainties depend
+    # on the side on which the fit has converged.
+    err_rtol = 0.5 if case.get('nofilter') is False else 2e-2
+    check_fit(fit, err_rtol=err_rtol)
 
 
 def test_fit_max_iter():

@@ -507,6 +507,55 @@ class NoInstrumentConfigParams(ROParams):
 
      
 #################################################
+#### ORB data files #############################
+#################################################
+def _parse_config_file(f):
+    """Return the content of a configuration file as a dict of strings. If
+    a key is given more than once only the first one is kept.
+
+    :param f: opened file.
+    """
+    parameters = dict()
+    for line in f:
+        words = line.split()
+        if len(words) > 1:
+            parameters.setdefault(words[0], words[1])
+    return parameters
+
+def _parse_sky_file(f):
+    """Return the content of the sky lines file as a dict {name:
+    (wavelength in nm, intensity)}.
+
+    :param f: opened file.
+    """
+    lines = dict()
+    for line in f:
+        if '#' not in line and len(line) > 2:
+            line = line.split()
+            lines[line[1]] = (float(line[1]) / 10., float(line[3]))
+    return lines
+
+_orb_files_cache = dict()
+
+def _read_orb_file(path, parser):
+    """Read a text file of the ORB data folder. The files are read again
+    only if they have changed: configuration parameters are needed each
+    time an ORB object is created.
+
+    :param path: Path to the file.
+
+    :param parser: Function which returns the content of the file from an
+      opened file. The returned object is shared and must not be modified.
+    """
+    stat = os.stat(path)
+    signature = (stat.st_mtime_ns, stat.st_size)
+    if _orb_files_cache.get(path, (None,))[0] != signature:
+        with orb.utils.io.open_file(path, 'r') as f:
+            _orb_files_cache[path] = (signature, parser(f))
+    return _orb_files_cache[path][1]
+
+
+#################################################
 #### CLASS Tools ################################
 #################################################
 class Tools(object):
@@ -998,11 +1047,10 @@ class Tools(object):
              PIX_SIZE_CAM1 20 # Size of one pixel of the camera 1 in um
              PIX_SIZE_CAM2 15 # Size of one pixel of the camera 2 in um  
         """
-        with orb.utils.io.open_file(self._get_config_file_path(), 'r') as f:
-            for line in f:
-                if len(line) > 2:
-                    if line.split()[0] == param_key:
-                        return line.split()[1]
+        parameters = _read_orb_file(
+            self._get_config_file_path(), _parse_config_file)
+        if param_key in parameters:
+            return parameters[param_key]
         if not optional:
             raise Exception("Parameter key %s not found in file %s"%(
                 param_key, self.config_file_name))
@@ -1513,17 +1561,11 @@ class Lines(Tools):
         """
         sky_lines_file_path = self._get_orb_data_file_path(
             self.sky_lines_file_name)
-        f = orb.utils.io.open_file(sky_lines_file_path, 'r')
-        self.air_sky_lines_nm = dict()
         try:
-            for line in f:
-                if '#' not in line and len(line) > 2:
-                    line = line.split()
-                    self.air_sky_lines_nm[line[1]] = (float(line[1]) / 10., float(line[3]))
+            self.air_sky_lines_nm = dict(_read_orb_file(
+                sky_lines_file_path, _parse_sky_file))
         except Exception as e:
             raise Exception('Error during parsing of {}: {}'.format(sky_lines_file_path, e))
-        finally:
-            f.close()
 
     def get_sky_lines(self, nm_min, nm_max, delta_nm, line_nb=0,
                       get_names=False, add_balmer_lines=True):

@@ -25,40 +25,105 @@ import os
 import getpass
 import multiprocessing
 import dill
-import warnings
+import multiprocessing.forkserver
 import traceback
+
+import numpy as np
 
 # see https://stackoverflow.com/questions/8804830/python-multiprocessing-picklingerror-cant-pickle-type-function
 def run_dill_encoded(payload):
     fun, args = dill.loads(payload)
     try:
         return fun(*args)
-    except:
+    except Exception:
         print('%s: %s' % (fun, traceback.format_exc()))
 
 def apply_async(pool, fun, args):
     payload = dill.dumps((fun, args))
     return pool.apply_async(run_dill_encoded, (payload,))
 
+# Imported once by the fork server: the workers are created with the
+# modules already loaded instead of importing everything again.
+PRELOADED_MODULES = ('orb.core', 'orb.fft', 'orb.fit', 'orb.utils.fitmodel',
+                     'orb.utils.image', 'orb.utils.astrometry')
+
+# Maximum number of threads used by the linear algebra libraries in each
+# worker. There is already one worker by cpu.
+THREADS_VARIABLES = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS',
+                     'MKL_NUM_THREADS')
+
+# Number of jobs run by a worker before it is replaced by a new one, which
+# frees its memory (e.g. gvar keeps the covariances of all the variables
+# created by a process).
+MAX_JOBS_PER_WORKER = 20
+
+
+def _init_worker():
+    """Run once by each worker when it is created"""
+    # forked workers would otherwise share the same random state
+    np.random.seed()
+
+
+def _get_context(spawn=False):
+    """Return the multiprocessing context used to create the workers.
+
+    :param spawn: (Optional) If True, each worker is a new python
+      process. If False, workers are forked from a clean server process
+      in which ORB is already loaded (default False).
+    """
+    if spawn or 'forkserver' not in multiprocessing.get_all_start_methods():
+        return multiprocessing.get_context('spawn')
+
+    context = multiprocessing.get_context('forkserver')
+    context.set_forkserver_preload(['__main__'] + list(PRELOADED_MODULES))
+
+    # the server is started once and gives its environment to all the
+    # workers. Values set by the user are kept.
+    unset = [key for key in THREADS_VARIABLES if key not in os.environ]
+    try:
+        for key in unset:
+            os.environ[key] = '1'
+        multiprocessing.forkserver.ensure_running()
+    finally:
+        for key in unset:
+            del os.environ[key]
+    return context
+
+
 class JobServer(object):
+    """Pool of processes which run the submitted functions."""
 
     def __init__(self, ncpus, timeout=1000, spawn=False):
+        """
+        :param ncpus: Number of processes. 0 means all the available cpus.
 
+        :param timeout: (Optional) Job timeout in s (default 1000).
+
+        :param spawn: (Optional) If True, each worker is started as a new
+          python process, which is much slower (default False).
+        """
         self.ncpus = int(ncpus)
         self.timeout = int(timeout)
-        
+
         if self.ncpus == 0:
             self.ncpus = multiprocessing.cpu_count()
 
-        if spawn:
-            spawn = 'spawn'
-        else:
-            spawn = 'forkserver'
-        self.pool = multiprocessing.get_context(spawn).Pool(
-            processes=self.ncpus, maxtasksperchild=1)
+        self.pool = _get_context(spawn=spawn).Pool(
+            processes=self.ncpus, initializer=_init_worker,
+            maxtasksperchild=MAX_JOBS_PER_WORKER)
 
     def submit(self, func, args=(), modules=()):
-        
+        """Submit a job.
+
+        :param func: Function to run.
+
+        :param args: (Optional) Tuple of the arguments of the function.
+
+        :param modules: (Optional) Not used (kept for compatibility):
+          modules must be imported by the function.
+
+        :return: a :py:class:`Job` instance. Call it to get the result.
+        """
         if not isinstance(args, tuple):
             raise TypeError('args must be a tuple')
 
@@ -66,26 +131,36 @@ class JobServer(object):
             raise TypeError('modules must be a tuple')
 
         job = apply_async(self.pool, func, args)
-        
+
         return Job(job, self.timeout)
+
+    def close(self, terminate=False):
+        """Stop the workers. Can be called more than once.
+
+        :param terminate: (Optional) If True, running jobs are killed. If
+          False, wait for their end (default False).
+        """
+        if self.pool is None: return
+        pool, self.pool = self.pool, None
+        if terminate:
+            pool.terminate()
+        else:
+            pool.close()
+        pool.join()
+        logging.debug('parallel processing closed')
 
     def __del__(self):
         try:
-            self.pool.close()
-        except:
-            logging.debug('exception occured during pool.close: ', traceback.format_exc()) 
-        try:
-            self.pool.join()
-        except RuntimeError: pass
-        except:
-            logging.debug('exception occured during pool.join: ', traceback.format_exc())
-        logging.debug('parallel processing closed')
-        try:
-            del self.pool
-        except: pass
-            
+            self.close()
+        except Exception:
+            # may happen when the interpreter is being closed
+            pass
+
+
 class Job(object):
-    
+    """Job submitted to a :py:class:`JobServer`. The result is obtained by
+    calling the instance."""
+
     def __init__(self, job, timeout):
         self.job = job
         self.timeout = int(timeout)
@@ -93,44 +168,9 @@ class Job(object):
     def __call__(self):
         try:
             return self.job.get()#timeout=self.timeout)
-        except multiprocessing.TimeoutError:
-            logging.info('worker timeout: ', traceback.format_exc())
-        except:
-            logging.info('exception occured during worker execution: ', traceback.format_exc())
-    
-
-class RayJob(object):
-
-    def __init__(self, job):
-        self.job = job
-    
-    def __call__(self):
-        return ray.get(self.job)
-
-class RayJobServer(object):
-
-    def submit(self, func, args=(), modules=()):
-
-        def wrapped_f(func, args, modules):
-            for imod in modules:
-                exec((imod), locals())
-            return func(*args)
-
-        if not isinstance(args, tuple):
-            raise TypeError('args must be a tuple')
-
-        if not isinstance(modules, tuple):
-            raise TypeError('modules must be a tuple')
-
-        parsed_modules = list()
-        for imod in modules:
-            if not isinstance(imod, str):
-                raise TypeError('each module must be a string')
-            if not 'import' in imod:
-                imod = 'import ' + imod
-            parsed_modules.append(imod)
-            
-        return RayJob(ray.remote(wrapped_f).remote(func, args, parsed_modules))
+        except Exception:
+            logging.info('exception occured during worker execution: {}'.format(
+                traceback.format_exc()))
 
 
 def get_ncpus(ncpus):
@@ -161,32 +201,28 @@ def get_ncpus(ncpus):
         logging.debug('max cpus limited to {} because of machine hard limit configuration'.format(max_cpus))
     return ncpus
 
-    
-    
+
 def init_pp_server(ncpus=0, silent=False, use_ray=False, timeout=1000):
     """Initialize a server for parallel processing.
 
     :param ncpus: (Optional) Number of cpus to use. 0 means use all
       available cpus (default 0)
-    
+
     :param silent: (Optional) If silent no message is printed
       (Default False).
 
-    .. note:: Please refer to http://www.parallelpython.com/ for
-      sources and information on Parallel Python software
-    """
-    ncpus = get_ncpus(ncpus)
+    :param use_ray: (Optional) Not used anymore (kept for compatibility).
 
-    if not use_ray:
-        job_server = JobServer(ncpus, timeout=timeout)
-        ncpus = job_server.ncpus
-                
-    else:
-        ray.shutdown()
-        ray.init(num_cpus=int(ncpus), configure_logging=False, object_store_memory=int(3e9))
-        job_server = RayJobServer()
-        ncpus = int(ray.available_resources()['CPU'])
-    
+    :param timeout: (Optional) Job timeout in s (default 1000).
+
+    :return: a tuple (:py:class:`JobServer`, number of cpus)
+    """
+    if use_ray:
+        logging.warning('use_ray is deprecated, its value is not used anymore')
+
+    job_server = JobServer(get_ncpus(ncpus), timeout=timeout)
+    ncpus = job_server.ncpus
+
     if not silent:
         logging.info("Init of the parallel processing server with %d threads"%ncpus)
     else:
@@ -194,34 +230,33 @@ def init_pp_server(ncpus=0, silent=False, use_ray=False, timeout=1000):
 
     return job_server, ncpus
 
-    
 
-def close_pp_server(js, silent=False):
-    """
-    Destroy the parallel python job server to avoid too much
-    opened files.
-    
-    :param js: job server.
+def close_pp_server(js, silent=False, terminate=False):
+    """Close a parallel processing server.
 
-    .. note:: Please refer to http://www.parallelpython.com/ for
-        sources and information on Parallel Python software.
+    :param js: Job server returned by init_pp_server().
+
+    :param silent: (Optional) If silent no message is printed
+      (Default False).
+
+    :param terminate: (Optional) If True, running jobs are killed. If
+      False, wait for their end (default False).
     """
     if not silent:
         logging.info("Closing parallel processing server")
     else:
         logging.debug("Closing parallel processing server")
-    if isinstance(js, RayJobServer):
-        ray.shutdown()
-    else:
-        del js
+    js.close(terminate=terminate)
+
 
 def get_stats_str(js):
-    """Return job server statistics as a string"""
-    _stats = js.get_stats()['local']
-    return 'ncpus: {},  njobs: {}, rworker: {}, time: {}'.format(
-        _stats.ncpus, _stats.njobs, _stats.rworker, _stats.time)
-    
-        
+    """Return job server informations as a string
+
+    :param js: Job server returned by init_pp_server().
+    """
+    return 'ncpus: {}, timeout: {}'.format(js.ncpus, js.timeout)
+
+
 def timed_process(func, timeout, args=list()):
     """Run a timed process which terminates after timeout seconds if it
     does not return before.
@@ -258,5 +293,3 @@ def timed_process(func, timeout, args=list()):
         p.join()
         
     return returned_dict
-                
-                

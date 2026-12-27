@@ -357,7 +357,7 @@ class HDFCube(orb.core.WCSData):
         """
         return orb.utils.misc.get_mask_from_ds9_region_file(
             region, [0, self.dimx], [0, self.dimy], integrate=integrate,
-            header=self.get_header())
+            header=self.get_header)
     
 
     def get_data_from_region(self, region):
@@ -607,6 +607,14 @@ class HDFCube(orb.core.WCSData):
         return df
             
     
+    def _get_deep_frame_data(self):
+        """Return the deep frame as a simple array. Much faster than
+        get_deep_frame().data when the deep frame is already loaded.
+        """
+        deep_frame = getattr(self, 'deep_frame', None)
+        if isinstance(deep_frame, np.ndarray): return deep_frame
+        return self.get_deep_frame().data
+
     def get_phase_maps(self):
         """Return a PhaseMaps instance if phase maps are set
         """
@@ -2513,7 +2521,7 @@ class SpectralCube(Cube):
             corr=calib_coeff)
         
         # compute counts and err
-        counts = np.nansum(self.get_deep_frame().data[tuple(region)])
+        counts = np.nansum(self._get_deep_frame_data()[tuple(region)])
         err = np.ones(self.dimz, dtype=float) * np.sqrt(counts  * self.get_gain())
         err = orb.core.Cm1Vector1d(err, axis, params=params)
         if isinstance(self.params.flambda, float):
@@ -2631,7 +2639,7 @@ class SpectralCube(Cube):
                 region,
                 [0, self.dimx],
                 [0, self.dimy],
-                header=self.get_header(),
+                header=self.get_header,
                 integrate=integrate)
         else: return region
 

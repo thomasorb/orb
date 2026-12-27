@@ -13,3 +13,6 @@ build/
 orb_kernel.egg-info/
 .eggs/
 .idea/
+__pycache__/
+*.nbi
+*.nbc
