@@ -33,6 +33,7 @@ import os
 
 import astropy.wcs as pywcs
 import astropy.stats
+import astropy.table
 import astropy.nddata
 from  astropy.coordinates.name_resolve import NameResolveError
 from astropy.io.fits.verify import VerifyWarning, VerifyError, AstropyUserWarning
@@ -40,7 +41,8 @@ import astropy.time
 import astropy.coordinates
 import astropy.units
 
-import photutils
+import photutils.aperture
+import photutils.detection
 
 from scipy import optimize, interpolate, signal
 import pandas
@@ -62,6 +64,7 @@ import matplotlib.cm
 import matplotlib.colors
 
 import copy
+import inspect
 
 #################################################
 #### CLASS Frame2D ##############################
@@ -529,12 +532,26 @@ class Image(Frame2D):
         if filter_background:
             data = orb.utils.image.filter_background(data)
         
-        daofind = photutils.DAOStarFinder(
+        kwargs = dict()
+        if 'min_separation' in inspect.signature(
+                photutils.detection.DAOStarFinder).parameters:
+            # the default of photutils 3 rejects the stars with a brighter
+            # neighbour
+            kwargs['min_separation'] = 0
+        daofind = photutils.detection.DAOStarFinder(
             fwhm=self.get_fwhm_pix(),
-            threshold=DETECT_THRESHOLD * orb.utils.stats.unbiased_std(data))
+            threshold=DETECT_THRESHOLD * orb.utils.stats.unbiased_std(data),
+            **kwargs)
             
-        sources = daofind(data - np.nanmedian(data)).to_pandas()
-        if len(sources) == 0: raise Exception('no star detected, check input image')
+        sources = daofind(data - np.nanmedian(data))
+        if sources is None or len(sources) == 0:
+            raise Exception('no star detected, check input image')
+        # columns were renamed in photutils 3
+        sources = sources.to_pandas().rename(
+            columns={'x_centroid':'xcentroid', 'y_centroid':'ycentroid'})
+        if 'daofind_mag' in sources:
+            # the definition of the flux changed in photutils 2
+            sources['flux'] = 10**(-0.4 * sources['daofind_mag'])
         logging.debug('initial number of stars: {}'.format(len(sources)))
         
         # this 0.45 on the saturation threshold ensures that stars at ZPD won't saturate
@@ -569,7 +586,7 @@ class Image(Frame2D):
         
         if path is not None:         
             orb.utils.io.open_file(path, 'w') # used to create the folder tree
-            sources.to_hdf(path, 'data', mode='w')
+            sources.to_hdf(path, key='data', mode='w')
             logging.info('sources written to {}'.format(path))
         return sources, mean_fwhm # be careful this is returned in pixels
 
@@ -617,9 +634,9 @@ class Image(Frame2D):
         C_OUT = np.sqrt((MIN_BACK_COEFF * 1.5 * C_AP**2.) + C_IN**2.)
 
         star_list = orb.utils.astrometry.load_star_list(star_list)
-        aper = photutils.CircularAperture(star_list,
+        aper = photutils.aperture.CircularAperture(star_list,
                                           r=C_AP * self.get_fwhm_pix())
-        aper_ann = photutils.CircularAnnulus(star_list,
+        aper_ann = photutils.aperture.CircularAnnulus(star_list,
                                              r_in=C_IN * self.get_fwhm_pix(),
                                              r_out=C_OUT * self.get_fwhm_pix())
 
@@ -630,19 +647,25 @@ class Image(Frame2D):
         for imask in ann_masks:
             ivalues = imask.multiply(self.data.T)            
             ivalues = ivalues[ivalues > 0]
-            if ivalues.size > aper.area() * MIN_BACK_COEFF:
+            if ivalues.size > aper.area * MIN_BACK_COEFF:
                 ann_medians.append(orb.utils.astrometry.sky_background_level(
                     ivalues, return_error=True))
             else:
                 ann_medians.append((np.nan, np.nan))
         
         ann_medians = np.array(ann_medians)
-        phot_table = photutils.aperture_photometry(self.data.T, aper,
+        phot_table = photutils.aperture.aperture_photometry(self.data.T, aper,
                                                    method='subpixel',
                                                    subpixels=10)
-        phot_table['background'] = ann_medians[:,0] * aper.area()
+        # columns were renamed in photutils 3, which returns a special
+        # class of table to handle the old names
+        phot_table = astropy.table.QTable(phot_table)
+        for new, old in (('x_center', 'xcenter'), ('y_center', 'ycenter')):
+            if new in phot_table.colnames:
+                phot_table.rename_column(new, old)
+        phot_table['background'] = ann_medians[:,0] * aper.area
         phot_table['photometry'] = phot_table['aperture_sum'] - phot_table['background']
-        phot_table['background_err'] = ann_medians[:,1] * aper.area()
+        phot_table['background_err'] = ann_medians[:,1] * aper.area
         phot_table['photometry_err'] = np.sqrt(np.abs(phot_table['photometry'])) + phot_table['background_err']
         if 'EXPTIME' in self.params:
             phot_table['flux'] = phot_table['photometry'] / self.params.EXPTIME
@@ -932,7 +955,7 @@ class Image(Frame2D):
             ## remove bad fits
             fit[np.abs(fit.dx) > self.get_fwhm_pix() * fwhm_limit_factor] = np.nan
             fit[np.abs(fit.dy) > self.get_fwhm_pix() * fwhm_limit_factor] = np.nan
-            if saturation_threshold is not None:
+            if saturation_threshold is not None and saturation_threshold is not False:
                 fit[fit.amplitude > saturation_threshold] = np.nan
 
             logging.info('{} stars fitted'.format(len(fit.dropna())))
@@ -1593,17 +1616,19 @@ class Image(Frame2D):
 
         # cross-match
         cat['x'], cat['y'] = self.world2pix([cat['ra'], cat['dec']]).T
-        starfit['xmatch_radius'] = np.nan
-        starfit['xmatch_index'] = 0
+        xmatch_radius = np.full(len(starfit), np.nan)
+        xmatch_index = np.zeros(len(starfit), dtype=int)
         for i in range(len(starfit)):
             try:
                 r = (np.sqrt((cat.x.values - starfit.x.values[i])**2
                              + (cat.y.values - starfit.y.values[i])**2))
-                starfit['xmatch_index'].values[i] = np.nanargmin(r)
-                starfit['xmatch_radius'].values[i] = r[starfit['xmatch_index'].values[i]]
-            except ValueError:
+                xmatch_index[i] = np.nanargmin(r)
+                xmatch_radius[i] = r[xmatch_index[i]]
+            except ValueError: # all the distances are nans
                 pass
-            
+
+        starfit['xmatch_radius'] = xmatch_radius
+        starfit['xmatch_index'] = xmatch_index
         starfit = starfit[starfit['xmatch_radius'] < max_xmatch_radius]
 
         for ifilter_name in ['g', 'r', 'i', 'z', 'y']:

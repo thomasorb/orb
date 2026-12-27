@@ -571,7 +571,7 @@ class HDFCube(orb.core.WCSData):
           containing star-like objects (a linear interpolation must
           be done in this case).
         """
-        resized_cube = np.empty((size_x, size_y, self.dimz), dtype=self.dtype)
+        resized_cube = np.empty((size_x, size_y, self.dimz), dtype=float)
         x = np.arange(self.dimx)
         y = np.arange(self.dimy)
         x_new = np.linspace(0, self.dimx, num=size_x)
@@ -859,7 +859,7 @@ class HDFCube(orb.core.WCSData):
         progress = orb.core.ProgressBar(self.dimz)
         for iz in range(self.dimz):
             progress.update(iz, info='Exporting frame {}'.format(iz))
-            shdu.write(self[:,:,iz].real.astype(np.float32).T * flambda[iz])
+            shdu.write((self[:,:,iz].real.T * flambda[iz]).astype(np.float32))
             #shdu.write(np.zeros((self.dimy, self.dimx), dtype=np.float32))
             
         progress.end()
@@ -1217,7 +1217,7 @@ class HDFCube(orb.core.WCSData):
             "Data must have 3 dimensions. Use fit_stars_in_frame method instead")
         
         if add_cube is not None:
-            if np.size(add_cube) >= 2:
+            if len(add_cube) >= 2:
                 added_cube = add_cube[0]
                 added_cube_scale = add_cube[1]
                 if not isinstance(added_cube, Cube):
@@ -2030,6 +2030,9 @@ class FDCube(orb.core.Tools):
     hdf5 cube.
     """
 
+    _parallel_access_to_data = False # if True, frames are loaded in parallel
+    _silent_load = False # if True, nothing is printed when loading data
+
     def __init__(self, image_list_path, image_mode='classic',
                  chip_index=1, no_sort=False, silent_init=False, 
                  **kwargs):
@@ -2283,7 +2286,7 @@ class FDCube(orb.core.Tools):
         else:
             if image is None:
                 section = np.copy(
-                    hdu[0].section[y_slice, x_slice].transpose())
+                    hdu.section[y_slice, x_slice].transpose())
             else: 
                 section = image[y_slice, x_slice].transpose()
         del hdu
