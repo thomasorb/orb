@@ -698,6 +698,16 @@ class Tools(object):
             
         for ifilter in self.filters:
             if ifilter == filter_name: return ifilter
+
+        # full path to a filter file (e.g. /path/to/filter_SN3.hdf5):
+        # the name of the filter is extracted from the name of the
+        # file. An exact match is required (SN1 must not match SN10).
+        base_name = os.path.splitext(os.path.basename(str(filter_name)))[0]
+        if base_name.startswith('filter_'):
+            base_name = base_name[len('filter_'):]
+        for ifilter in self.filters:
+            if ifilter == base_name: return ifilter
+            
         raise Exception('this name or path does not point to any known filter: {}'.format(
             filter_name))
 
@@ -898,6 +908,7 @@ class Tools(object):
           recorded (in mas/yr, pm_ra_cos, pm_dec), else returns 0.
 
         """
+        import orb.utils.web # not imported at module level (needs astroquery)
         coords = orb.utils.web.query_sesame(
             standard_name, degree=True, pm=return_pm)
         if coords == []:            
@@ -2084,7 +2095,7 @@ class Data(object):
             if not isinstance(mask, np.ndarray):
                 raise TypeError('input mask is a {} but must be a numpy.ndarray'.format(type(mask)))
 
-            if mask.dtype != np.bool: raise TypeError('input mask must be of boolean type')
+            if mask.dtype != bool: raise TypeError('input mask must be of boolean type')
             
             if self.data.ndim < 3:
                 if mask.shape != self.data.shape:
@@ -2264,12 +2275,12 @@ class Data(object):
                     self.dimx, self.dimy, data.shape))
 
         else:
-            orb.utils.validata.is_1darray(data, object_name='data')
-            if data.shape != self.dimx:
-                raise TypeError('data must have shape ({}) but has shape'.format(
+            orb.utils.validate.is_1darray(data, object_name='data')
+            if data.shape != (self.dimx,):
+                raise TypeError('data must have shape ({},) but has shape {}'.format(
                     self.dimx, data.shape))
                           
-        if data.dtype != np.bool:
+        if data.dtype != bool:
             raise TypeError('data should be boolean')
         
         _data = np.copy(data).astype(float)
@@ -2961,7 +2972,10 @@ class FilterFile(Vector1d):
 
     def get_phase_fit_ref(self):
         """Return reference wavenumber for phase fitting"""
-        return self.params.polyref
+        # polyref is stored as a long double in the filter file. It is
+        # cast to a float so that it does not promote the arrays it
+        # is combined with to long double (numpy >= 2 promotion rules).
+        return float(self.params.polyref)
 
     def get_filter_bandpass(self):
         """Return filter bandpass in nm"""
@@ -3008,6 +3022,7 @@ class FilterFile(Vector1d):
     def get_high_order_phase(self):
         params = dict(self.params)
         params['filter_name'] = self.filter_name
+        import orb.fft # orb.fft imports orb.core: must be imported here
         return orb.fft.HighOrderPhaseCube(
             self.tools._get_phase_file_path(self.filter_name),
             params=params)

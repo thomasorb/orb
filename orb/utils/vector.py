@@ -401,3 +401,48 @@ def complex2float(a):
 def float2complex(a):
     return (a[:a.size//2], a[a.size//2:])
     
+
+
+class Interp2d(object):
+    """Linear interpolation of a 2D array sampled on a regular grid.
+
+    Replacement of scipy.interpolate.interp2d (removed from SciPy
+    1.14) restricted to the use made of it in ORB: linear
+    interpolation on a regular grid, points outside of the grid are
+    given the value of the nearest border. The call conventions and
+    the shape of the output are those of interp2d.
+
+    :param x: Grid coordinates along the columns of z.
+
+    :param y: Grid coordinates along the rows of z.
+
+    :param z: 2D array of shape (y.size, x.size)
+    """
+
+    def __init__(self, x, y, z):
+        x = np.asarray(x, dtype=float).ravel()
+        y = np.asarray(y, dtype=float).ravel()
+        z = np.asarray(z, dtype=float)
+        if z.shape != (y.size, x.size):
+            raise ValueError(
+                'z must have shape (y.size, x.size) = ({}, {})'.format(
+                    y.size, x.size))
+        self._spline = interpolate.RectBivariateSpline(
+            x, y, z.T, kx=1, ky=1, s=0)
+
+    def __call__(self, x, y):
+        """Return the interpolated values on the grid defined by x and y.
+
+        :param x: coordinates along the columns (scalar or 1D array)
+
+        :param y: coordinates along the rows (scalar or 1D array)
+
+        :return: an array of shape (y.size, x.size), or (x.size,) if y
+          contains only one value (same output as interp2d).
+        """
+        x = np.sort(np.atleast_1d(np.asarray(x, dtype=float)).ravel())
+        y = np.sort(np.atleast_1d(np.asarray(y, dtype=float)).ravel())
+        z = np.atleast_2d(self._spline(x, y)).T
+        if len(z) == 1:
+            z = z[0]
+        return np.array(z)

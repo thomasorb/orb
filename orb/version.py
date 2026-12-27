@@ -11,8 +11,14 @@ else:
     repo_path = os.path.abspath(os.path.dirname(__file__) + os.sep + '..')
     try:
         repo = git.Repo(repo_path)
-        __version__ = repo.active_branch.name + '.' + repo.git.rev_parse(repo.head.object.hexsha, short=4)
-    except git.GitError:
+        try:
+            branch_name = repo.active_branch.name
+        except TypeError:
+            # detached HEAD (checkout of a tag or of a commit): there
+            # is no active branch
+            branch_name = 'detached'
+        __version__ = branch_name + '.' + repo.git.rev_parse(repo.head.object.hexsha, short=4)
+    except (git.GitError, ValueError):
         pass
 
         

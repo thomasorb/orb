@@ -62,7 +62,7 @@ def correct_cosmic_rays(frame, cr_map):
     orb.utils.validate.is_2darray(cr_map, object_name='cr_map')
     if frame.shape != cr_map.shape:
         raise TypeError('frame and cr_map should have same shape')
-    if cr_map.dtype != np.bool:
+    if cr_map.dtype != bool:
         raise TypeError('cr_map must be of boolean type')
     
     bad_pixels = np.nonzero(cr_map)
@@ -1090,11 +1090,11 @@ def bin_image(a, binning):
         a = a.astype(float)
 
     # x_bin
-    xslices = np.arange(0, a.shape[0]+1, binning).astype(np.int)
+    xslices = np.arange(0, a.shape[0]+1, binning).astype(int)
     a = np.add.reduceat(a[0:xslices[-1],:], xslices[:-1], axis=0)
 
     # y_bin
-    yslices = np.arange(0, a.shape[1]+1, binning).astype(np.int)
+    yslices = np.arange(0, a.shape[1]+1, binning).astype(int)
     a = np.add.reduceat(a[:,0:yslices[-1]], yslices[:-1], axis=1)
 
     return a / (binning**2.)

@@ -2372,7 +2372,22 @@ class SpectralCube(Cube):
         """Return the original calibration laser map (not the version
         computed by :py:meth:`~HDFCube.get_calibration_laser_map`)"""
         if not hasattr(self, 'calibration_laser_map_orig'):
-            self.calibration_laser_map_orig = Cube.get_calibration_laser_map(self, checkattr=False)
+            # Cube.get_calibration_laser_map() stores the map it
+            # returns as self.calibration_laser_map, which is the
+            # attribute used by SpectralCube.get_calibration_laser_map()
+            # to keep the computed map (uniform for a cube calibrated
+            # in wavenumber). The computed map must be left untouched:
+            # the axis of the extracted spectra would otherwise depend
+            # on the order of the calls.
+            has_computed_map = hasattr(self, 'calibration_laser_map')
+            if has_computed_map:
+                computed_map = self.calibration_laser_map
+            self.calibration_laser_map_orig = np.copy(
+                Cube.get_calibration_laser_map(self, checkattr=False))
+            if has_computed_map:
+                self.calibration_laser_map = computed_map
+            elif hasattr(self, 'calibration_laser_map'):
+                del self.calibration_laser_map
         return np.copy(self.calibration_laser_map_orig)
 
     def get_calibration_coeff_map_orig(self):
