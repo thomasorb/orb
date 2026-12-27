@@ -39,6 +39,7 @@ import traceback
 import inspect
 import re
 import datetime
+import copy
 import logging
 import warnings
 
@@ -67,8 +68,7 @@ try: import pygit2
 except ImportError: pass
 
 ## MODULES IMPORTS
-import orb.utils.spectrum, orb.utils.parallel, orb.utils.io, orb.utils.filters
-import orb.cutils
+import orb.utils.spectrum, orb.utils.parallel, orb.utils.io
 
 import orb.utils.photometry, orb.utils.validate
 
@@ -263,7 +263,7 @@ class Logger(object):
         # clear old logging state
         self.root = self.getLogger()
         [self.root.removeHandler(ihand) for ihand in self.root.handlers[:]]
-        [self.root.removeFilter(ihand) for ifilt in self.root.filters[:]]
+        [self.root.removeFilter(ifilt) for ifilt in self.root.filters[:]]
 
         # init logging
         self.root.setLevel(self.level)
@@ -507,6 +507,55 @@ class NoInstrumentConfigParams(ROParams):
 
      
 #################################################
+#### ORB data files #############################
+#################################################
+def _parse_config_file(f):
+    """Return the content of a configuration file as a dict of strings. If
+    a key is given more than once only the first one is kept.
+
+    :param f: opened file.
+    """
+    parameters = dict()
+    for line in f:
+        words = line.split()
+        if len(words) > 1:
+            parameters.setdefault(words[0], words[1])
+    return parameters
+
+def _parse_sky_file(f):
+    """Return the content of the sky lines file as a dict {name:
+    (wavelength in nm, intensity)}.
+
+    :param f: opened file.
+    """
+    lines = dict()
+    for line in f:
+        if '#' not in line and len(line) > 2:
+            line = line.split()
+            lines[line[1]] = (float(line[1]) / 10., float(line[3]))
+    return lines
+
+_orb_files_cache = dict()
+
+def _read_orb_file(path, parser):
+    """Read a text file of the ORB data folder. The files are read again
+    only if they have changed: configuration parameters are needed each
+    time an ORB object is created.
+
+    :param path: Path to the file.
+
+    :param parser: Function which returns the content of the file from an
+      opened file. The returned object is shared and must not be modified.
+    """
+    stat = os.stat(path)
+    signature = (stat.st_mtime_ns, stat.st_size)
+    if _orb_files_cache.get(path, (None,))[0] != signature:
+        with orb.utils.io.open_file(path, 'r') as f:
+            _orb_files_cache[path] = (signature, parser(f))
+    return _orb_files_cache[path][1]
+
+
+#################################################
 #### CLASS Tools ################################
 #################################################
 class Tools(object):
@@ -668,11 +717,6 @@ class Tools(object):
         """
         return os.path.join(os.path.split(__file__)[0], "data", file_name)
         
-    def _get_date_str(self):
-        """Return local date and hour as a short string 
-        for messages"""
-        return time.strftime("%y-%m-%d|%H:%M:%S ", time.localtime())
-
     def _get_config_file_path(self):
         """Return the full path to the configuration file given its name. 
 
@@ -731,26 +775,6 @@ class Tools(object):
         return filter_file_path
 
     
-    def _get_old_phase_file_path(self, filter_name):
-        """Return the full path to the phase file given the name of
-        the filter.
-
-        The file name must be 'phase_FILTER_NAME.orb' and it must be
-        located in orb/data/.
-
-        :param filter_name: Name of the filter.
-        """
-        filter_name = self._parse_filter_name(filter_name)
-        phase_file_path =  self._get_orb_data_file_path(
-            "phase_" + filter_name + ".old.hdf5")
-        
-        if not os.path.exists(phase_file_path):
-             logging.warning(
-                 "Phase file %s does not exist !"%phase_file_path)
-             return None
-         
-        return phase_file_path
-
     def _get_phase_file_path(self, filter_name):
         """Return the full path to the phase file given the name of
         the filter.
@@ -998,11 +1022,10 @@ class Tools(object):
              PIX_SIZE_CAM1 20 # Size of one pixel of the camera 1 in um
              PIX_SIZE_CAM2 15 # Size of one pixel of the camera 2 in um  
         """
-        with orb.utils.io.open_file(self._get_config_file_path(), 'r') as f:
-            for line in f:
-                if len(line) > 2:
-                    if line.split()[0] == param_key:
-                        return line.split()[1]
+        parameters = _read_orb_file(
+            self._get_config_file_path(), _parse_config_file)
+        if param_key in parameters:
+            return parameters[param_key]
         if not optional:
             raise Exception("Parameter key %s not found in file %s"%(
                 param_key, self.config_file_name))
@@ -1012,11 +1035,6 @@ class Tools(object):
                     param_key, self.config_file_name))
             return None
 
-    def _get_ncpus(self):
-        """Return the number of CPUS available
-        """
-        return orb.utils.parallel.get_ncpus(int(self.config.NCPUS))
-        
     def _init_pp_server(self, silent=False, timeout=100):
         """Initialize a server for parallel processing.
 
@@ -1513,17 +1531,11 @@ class Lines(Tools):
         """
         sky_lines_file_path = self._get_orb_data_file_path(
             self.sky_lines_file_name)
-        f = orb.utils.io.open_file(sky_lines_file_path, 'r')
-        self.air_sky_lines_nm = dict()
         try:
-            for line in f:
-                if '#' not in line and len(line) > 2:
-                    line = line.split()
-                    self.air_sky_lines_nm[line[1]] = (float(line[1]) / 10., float(line[3]))
+            self.air_sky_lines_nm = dict(_read_orb_file(
+                sky_lines_file_path, _parse_sky_file))
         except Exception as e:
             raise Exception('Error during parsing of {}: {}'.format(sky_lines_file_path, e))
-        finally:
-            f.close()
 
     def get_sky_lines(self, nm_min, nm_max, delta_nm, line_nb=0,
                       get_names=False, add_balmer_lines=True):
@@ -2489,10 +2501,10 @@ class Vector1d(Data):
             try:
                 new_axis = Axis(new_axis)
             except Exception:
-                raise TypeError('axis must be compatible with an orb.core.Axis instance: {}'.format(e))
+                raise TypeError('axis must be compatible with an orb.core.Axis instance: {}'.format(type(new_axis)))
             
         if len(self.axis.data) == len(new_axis.data):
-            if np.all(np.isclose(self.axis.data - new_axis.data, 0)):
+            if np.all(np.abs(self.axis.data - new_axis.data) <= 1e-8):
                 if timing:
                     return self.copy(), None
                 else:
@@ -2573,14 +2585,14 @@ class Vector1d(Data):
         out = self.copy()
         
         if not hasattr(np, opname):
-            raise AttributeError('unknown operation: {}'.format(e))
+            raise AttributeError('unknown operation: {}'.format(opname))
 
         # project arg on self axis
         if arg is not None:
             if isinstance(arg, Vector1d):
                 project = True
                 if len(out.axis.data) == len(arg.axis.data):
-                    if np.all(np.isclose(out.axis.data - arg.axis.data, 0)):
+                    if np.all(np.abs(out.axis.data - arg.axis.data) <= 1e-8):
                         project = False
                 if project:
                     arg = arg.project(out.axis)
@@ -2697,7 +2709,9 @@ class Axis(Vector1d):
 
         # check that axis is regularly sampled
         diff = np.diff(self.data)
-        if np.any(~np.isclose(diff - diff[0], 0.)):
+        # (this is np.isclose without its overhead: an axis is created for
+        # each vector)
+        if not np.all(np.abs(diff - diff[0]) <= 1e-8):
             # handle old low precision axes (stored as float16)
             if np.all(np.abs((diff - diff[0]) / np.abs(diff)) < 1e-3):
                 self.data = np.linspace(self.data[0], self.data[-1], self.data.size)
@@ -2808,7 +2822,7 @@ class Cm1Vector1d(Vector1d):
             if not self.has_param('resolution'):
                 self.set_param('resolution', resolution)
                 
-            elif not np.all(np.isclose(resolution - self.params.resolution, 0)):
+            elif not np.all(np.abs(resolution - self.params.resolution) <= 1e-8):
                     logging.debug('computed resolution {} is different from recorded resolution {}'.format(resolution, self.params.resolution))
 
             
@@ -2816,7 +2830,8 @@ class Cm1Vector1d(Vector1d):
         """Return filter bandpass in cm-1"""
         if 'filter_cm1_min' not in self.params or 'filter_cm1_max' not in self.params:
             
-            cm1_min, cm1_max = FilterFile(self.params.filter_name).get_filter_bandpass_cm1()
+            cm1_min, cm1_max = get_shared_filter_file(
+                self.params.filter_name).get_filter_bandpass_cm1()
             logging.debug('Uneffective call to get filter bandpass. Please provide filter_cm1_min and filter_cm1_max in the parameters.')
             self.set_param('filter_cm1_min', cm1_min)
             self.set_param('filter_cm1_max', cm1_max)
@@ -2887,6 +2902,26 @@ class Cm1Vector1d(Vector1d):
         return spectrum
         
     
+_filter_files_cache = dict()
+
+def get_shared_filter_file(filter_name):
+    """Return a FilterFile instance which is kept in memory. It must not be
+    modified.
+
+    Use this function to get only some parameters of the filter in a function
+    called for each pixel: a filter file takes a few ms to load.
+
+    :param filter_name: Name of the filter or path to the filter file.
+    """
+    key = str(filter_name)
+    if os.path.exists(key):
+        # the file may have been modified
+        key = (os.path.abspath(key), os.stat(key).st_mtime_ns)
+    if key not in _filter_files_cache:
+        _filter_files_cache[key] = FilterFile(filter_name)
+    return _filter_files_cache[key]
+
+
 #################################################
 #### CLASS FilterFile ###########################
 #################################################
@@ -3588,6 +3623,3 @@ class WCSData(Tools, Data):
                 hdffile.create_dataset(
                     '/dymap',
                     data=self.dxdymaps[1].astype(float))
-                
-
-

@@ -28,7 +28,6 @@ import math
 import warnings
 import sys
 
-import orb.cutils                       
 import pyregion
 import astropy.io.fits as pyfits
 import astropy.wcs as pywcs
@@ -146,7 +145,9 @@ def get_mask_from_ds9_region_file(reg_path, x_range, y_range,
       True)
 
     :param header: (Optional) Header containing the WCS transformation
-      if the region file is in celestial coordinates (default None).
+      if the region file is in celestial coordinates. Can be a
+      function which returns the header: it is called only if the
+      header is needed (default None).
     
     .. note:: The returned array can be used like a list of
         indices returned by e.g. numpy.nonzero().
@@ -167,6 +168,7 @@ def get_mask_from_ds9_region_file(reg_path, x_range, y_range,
     if not _regions.check_imagecoord():
         if header is None: raise Exception('DS9 region file is not in image coordinates. Please change it to image coordinates or pass a astropy.io.fits.Header instance to the function to transform the actual coordinates to image coordinates.')
         else:
+            if callable(header): header = header()
             wcs = pywcs.WCS(header, naxis=2, relax=True)
             #_regions = _regions.as_imagecoord(wcs.to_header())
             # WCS does not export NAXIS1, NAXIS2 anymore...

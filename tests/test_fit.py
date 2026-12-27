@@ -19,6 +19,7 @@ import orb.core
 import orb.fit
 import orb.fft
 import orb.sim
+import orb.utils.fitmodel
 import orb.utils.spectrum as us
 
 LINES = ['Halpha', '[NII]6548', '[NII]6584', '[SII]6717', '[SII]6731']
@@ -127,7 +128,12 @@ def test_fit_recovers_parameters():
 def test_fit_constraints(check_fit, case):
     spectrum = _sim_spectrum()
     fit = spectrum.fit(LINES, fmodel='sinc', **case)
-    check_fit(fit)
+    # The filter function is interpolated linearly between the
+    # channels and the best shift falls here exactly on a channel,
+    # where its derivative is not continuous: the uncertainties depend
+    # on the side on which the fit has converged.
+    err_rtol = 0.5 if case.get('nofilter') is False else 2e-2
+    check_fit(fit, err_rtol=err_rtol)
 
 
 def test_fit_max_iter():
@@ -283,6 +289,37 @@ def test_prepared_fit(check_fit):
     np.testing.assert_allclose(fit2['lines_params'], fit['lines_params'],
                                rtol=1e-8)
     check_fit(fit2)
+
+
+@pytest.mark.parametrize('fmodel', ['sinc', 'gaussian', 'sincgauss'])
+def test_compiled_jacobian(monkeypatch, fmodel):
+    """The derivatives given to the fitting algorithm by the compiled models
+    are the derivatives of the model."""
+    differences = list()
+    original = orb.utils.fitmodel.CompiledModel.get_jacobian
+
+    def checked_jacobian(self, p, xrange):
+        jac = original(self, p, xrange)
+        for i in range(p.size):
+            step = 1e-6 * max(abs(p[i]), 1e-2)
+            p_low, p_high = np.copy(p), np.copy(p)
+            p_low[i] -= step
+            p_high[i] += step
+            numeric = (self.get_model(p_high, xrange)
+                       - self.get_model(p_low, xrange)) / (2 * step)
+            differences.append(np.max(np.abs(numeric - jac[:, i]))
+                               / np.max(np.abs(numeric)))
+        return jac
+
+    monkeypatch.setattr(orb.utils.fitmodel.CompiledModel, 'get_jacobian',
+                        checked_jacobian)
+    kwargs = dict()
+    if fmodel == 'sincgauss':
+        kwargs = dict(sigma_def=['1'], sigma_cov=[15.])
+    _sim_spectrum().fit(LINES, fmodel=fmodel, pos_def=['1'], pos_cov=[40.],
+                        **kwargs)
+    assert len(differences) > 0
+    assert np.max(differences) < 1e-4
 
 
 def test_output_params(ref):

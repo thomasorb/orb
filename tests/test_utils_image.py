@@ -143,3 +143,14 @@ def test_unwrap_phase_map0(ref):
     wrapped = np.mod(phase, np.pi)
     out = uim.unwrap_phase_map0(wrapped, bin_size=10, line_size=10)
     ref.check('unwrapped', out, rtol=1e-6)
+
+
+def test_extract_elliptical_profile():
+    """The profile of a source with elliptical isophotes is recovered."""
+    x, y = np.mgrid[:101, :101]
+    radius = np.sqrt((x - 50.) ** 2 + (2. * (y - 50.)) ** 2)
+    r, lum, lum_err = uim.extract_elliptical_profile(
+        100. - radius, 50, 50, 40, 20, 0., n=10)
+    np.testing.assert_allclose(r, np.arange(10) * 4. + 2.)
+    np.testing.assert_allclose(lum, 100. - r, atol=1.5)
+    assert np.all(lum_err > 0) and np.all(lum_err < 2.)

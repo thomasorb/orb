@@ -219,3 +219,13 @@ def test_star_lists(ref, rng, tmp_path):
     np.testing.assert_allclose(uast.load_star_list(star_list), star_list)
     np.testing.assert_allclose(uast.load_star_list(fit), star_list)
     np.testing.assert_allclose(uast.dflist2arr([fit, fit], 'x')[:, 0], fit['x'].values)
+
+
+def test_histogram_registration():
+    stars = np.random.RandomState(0).uniform(30, 170, (60, 2))
+    corr0, dx0, dy0 = uast.histogram_registration(
+        stars, stars, 200, 200, 51)
+    corr, dx, dy = uast.histogram_registration(
+        stars + [8., -12.], stars, 200, 200, 51)
+    assert corr == corr0
+    np.testing.assert_allclose([dx - dx0, dy - dy0], [8., -12.])

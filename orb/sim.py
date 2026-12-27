@@ -25,7 +25,6 @@ import numpy as np
 import warnings
 
 import orb.utils.validate
-import orb.utils.filters
 import orb.utils.sim
 import orb.utils.photometry
 import orb.utils.spectrum
@@ -34,7 +33,6 @@ import orb.fft
 import orb.constants
 import scipy.interpolate
 import scipy.stats
-import orb.cutils
 
 import pandas as pd
 
@@ -53,11 +51,6 @@ class SkyModel(object):
 
         self.airmass = float(airmass)
 
-        # www.cfht.hawaii.edu/Instruments/ObservatoryManual/CFHT_ObservatoryManual_(Sec_2).html
-        # self.sky_brightness = pd.DataFrame(
-        #     {'band': ['U', 'B', 'V', 'R', 'I', 'J', 'H', 'K'],
-        #      'nm': [365, 445, 551, 658, 806, 1220, 1630, 2190], # nm
-        #      'mag': [21.6, 22.3, 21.1, 20.3, 19.2, 14.8, 13.4, 12.6]}) # mag/arsec^2
         
         # self.sky_brightness['flam'] = orb.utils.photometry.ABmag2flambda(
         #     self.sky_brightness.mag, self.sky_brightness.nm*10.) # erg/cm2/s/A/arcsec^2
@@ -92,9 +85,6 @@ class SkyModel(object):
         self.skybg['diffuse'] = self.diffusef(x)
 
         BIN = 200
-        #lines = np.array([((x[min(i+BIN, x.size-1)]+x[i])/2, np.mean(y[i:i+BIN]) - np.min(y[i:i+BIN]))
-        #                       for i in range(0, x.size, BIN)]).T
-        #self.linesf = scipy.interpolate.UnivariateSpline(lines[0], lines[1], k=2, s=0)
         self.linesf = scipy.interpolate.UnivariateSpline(x, y - self.diffusef(x), k=2, s=0)
         
         atm_ext_cm1 = orb.core.Vector1d(
@@ -270,7 +260,7 @@ class Interferogram(Base):
                                for sub in np.split(highres_interf, self.params.step_nb)])
             
         if sigma != 0:
-            sigma_pix = orb.utils.fit.vel2sigma(sigma, wave, orb.cutils.get_cm1_axis_step(
+            sigma_pix = orb.utils.fit.vel2sigma(sigma, wave, orb.utils.spectrum.get_cm1_axis_step(
                 self.params.step_nb, self.params.step, self.params.calib_coeff))
             fwhm_pix = orb.utils.spectrum.compute_line_fwhm_pix(oversampling_ratio=ratio)
         
@@ -459,10 +449,6 @@ class SourceSpectrum(orb.core.Vector1d, orb.core.Tools):
             spectrum.data *= spectrum.data.size #* params.exposure_time * binning**2.
             spectrum.data[np.nonzero(np.isnan(spectrum.data))] = 0.
             
-        # compute total flux of input spectrum
-        # axis_steps = (1e7/spectrum.axis.data[:-1] - 1e7/spectrum.axis.data[1:]) * 10
-        # axis_steps = np.concatenate((axis_steps, [axis_steps[-1],]))
-        # print(np.sum(spectrum.data * axis_steps) )
 
         # decalibrate spectrum
         decal_cm1_axis = orb.core.Axis(orb.utils.spectrum.create_cm1_axis(
@@ -502,8 +488,6 @@ class SourceSpectrum(orb.core.Vector1d, orb.core.Tools):
                 me_factor, interf.axis.data/np.max(interf.axis.data))
             interf.data += mean_
 
-        # compensate energy lost in the size reduction
-        #interf.data *= spectrum.dimx / a_interf.size
         
         # consider exposure time and binning to translate counts/s to counts
         interf.data *= params.exposure_time * binning**2.

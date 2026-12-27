@@ -26,22 +26,9 @@ def setup_socket_logging():
     import logging.handlers
     rootLogger = logging.getLogger()
     rootLogger.setLevel(logging.DEBUG)
+    for handler in rootLogger.handlers:
+        # the workers are reused: the logging may already be set up
+        if isinstance(handler, logging.handlers.SocketHandler): return
     socketHandler = logging.handlers.SocketHandler(
         'localhost',logging.handlers.DEFAULT_TCP_LOGGING_PORT)
     rootLogger.addHandler(socketHandler)
-
-
-def print_caller_traceback(self):
-    """Print the traceback of the calling function."""
-    import logging
-
-    traceback = inspect.stack()
-    traceback_msg = ''
-    for i in range(len(traceback))[::-1]:
-        traceback_msg += ('  File %s'%traceback[i][1]
-                          + ', line %d'%traceback[i][2]
-                          + ', in %s\n'%traceback[i][3] +
-                          traceback[i][4][0])
-
-    logging.debug('\r' + traceback_msg)
-

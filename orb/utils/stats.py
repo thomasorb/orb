@@ -23,7 +23,6 @@
 import logging
 import numpy as np
 import warnings
-import orb.cutils
 import sys
 
 def robust_modulo(_dat, mod):
@@ -71,11 +70,32 @@ def unbiased_mean(a, perc=16):
     a_sorted = np.sort(a_sorted[~np.isnan(a_sorted)])
     return np.nanmean(a_sorted[int(len(a_sorted)*perc/100):int(np.ceil(len(a_sorted)* (1-perc/100)))])
 
+def _robust_apply(func, a):
+    """Apply a numpy nan-function on an array. Infinite values are
+    considered as NaNs. The real and imaginary parts of a complex array
+    are treated separately.
+
+    :param func: Function to apply (e.g. np.nanmean)
+
+    :param a: An array (it is not modified)
+    """
+    if a.dtype == np.dtype(float) or a.dtype == np.dtype(complex):
+        isinf = np.isinf(a)
+        if np.any(isinf):
+            a = np.where(isinf, np.nan, a)
+
+    if a.dtype == np.dtype(complex):
+        return complex(func(a.real), func(a.imag))
+    return func(a)
+
+def _warn_if_nan(result, warn):
+    """Log a warning if a result is NaN"""
+    if warn and np.isnan(result.imag) and np.isnan(result.real):
+        logging.warning('Only NaN values found in the given array')
+    return result
+
 def robust_mean(a, weights=None, warn=True):
     """Compute the mean of a distribution even with NaN values
-
-    This is based on bottleneck module. See:
-    https://pypi.python.org/pypi/Bottleneck
     
     :param a: A distribution of values
 
@@ -89,24 +109,42 @@ def robust_mean(a, weights=None, warn=True):
         a = np.array(a)
     
     if weights is None:
-        result = orb.cutils.robust_mean(a)
+        result = _robust_apply(np.nanmean, a)
     else:
-        if not isinstance(weights, np.ndarray):
-            weights = np.array(weights)
-            
-        result = orb.cutils.robust_average(a, weights)
-    
-    if np.isnan(result.imag) and np.isnan(result.real) and warn:
-        logging.warning('Only NaN values found in the given array')
-        
-    return result
+        result = robust_average(a, weights)
+
+    return _warn_if_nan(result, warn)
+
+def robust_average(a, weights):
+    """Compute the weighted average of a distribution even with NaN
+    values.
+
+    :param a: A distribution of values
+
+    :param weights: Weights of each value of a (must have the same
+      shape as a).
+
+    .. note:: To get a weighted average the MEAN of the weights must
+      be equal to 1.
+    """
+    a = np.asarray(a)
+    weights = np.asarray(weights)
+    if a.shape != weights.shape:
+        raise Exception('Array and weights must have same shape')
+
+    if np.iscomplexobj(a) or np.iscomplexobj(weights):
+        return complex(robust_average(a.real, weights.real),
+                       robust_average(a.imag, weights.imag))
+
+    def inf2nan(x):
+        if x.dtype != np.dtype(float): return x
+        return np.where(np.isinf(x), np.nan, x)
+
+    return np.nanmean(inf2nan(a) * inf2nan(weights))
 
 def robust_std(a, warn=True):
     """Compute the std of a distribution even with NaN values
-    
-    This is based on bottleneck module. See:
-    https://pypi.python.org/pypi/Bottleneck
-    
+        
     :param a: A distribution of values
 
     :param warn: If True, warnings are raised.
@@ -114,18 +152,10 @@ def robust_std(a, warn=True):
     if not isinstance(a, np.ndarray):
         a = np.array(a)
         
-    result = orb.cutils.robust_std(a)
-    
-    if np.isnan(result.imag) and np.isnan(result.real) and warn:
-        logging.warning('Only NaN values found in the given array')
-        
-    return result
+    return _warn_if_nan(_robust_apply(np.nanstd, a), warn)
 
 def robust_sum(a, warn=True):
     """Compute the sum of a distribution (skip NaN values)
-
-    This is based on bottleneck module. See:
-    https://pypi.python.org/pypi/Bottleneck
     
     :param a: A distribution of values
 
@@ -134,19 +164,11 @@ def robust_sum(a, warn=True):
     if not isinstance(a, np.ndarray):
         a = np.array(a)
         
-    result = orb.cutils.robust_sum(a)
-    
-    if np.isnan(result.imag) and np.isnan(result.real) and warn:
-        logging.warning('Only NaN values found in the given array')
-        
-    return result
+    return _warn_if_nan(_robust_apply(np.nansum, a), warn)
 
 def robust_median(a, warn=True):
     """Compute the median of a distribution (skip NaN values).
 
-    This is based on bottleneck module. See:
-    https://pypi.python.org/pypi/Bottleneck
-
     :param a: A distribution of values
 
     :param warn: If True, warnings are raised.
@@ -154,12 +176,7 @@ def robust_median(a, warn=True):
     if not isinstance(a, np.ndarray):
         a = np.array(a)
         
-    result = orb.cutils.robust_median(a)
-    
-    if np.isnan(result.imag) and np.isnan(result.real) and warn:
-        logging.warning('Only NaN values found in the given array')
-        
-    return result
+    return _warn_if_nan(_robust_apply(np.nanmedian, a), warn)
 
 def sigmacut(x, sigma=3., min_values=3, central_value=None, warn=False,
              return_index_list=False):
@@ -184,18 +201,76 @@ def sigmacut(x, sigma=3., min_values=3, central_value=None, warn=False,
     :param return_index_list: (Optional) If True the list of the non
       rejected values is returned also (default False).
     """
-    if central_value is None:
-        central_value = 0.
-        use_central_value = False
-    else:
-        use_central_value = True
-
     if np.size(x) <= min_values:
         if warn:
             logging.warning("No sigma-cut done because the number of values (%d) is too low"%np.size(x))
         return x
-        
-    return orb.cutils.sigmacut(
-        np.array(x).astype(float).flatten(), central_value,
-        use_central_value, sigma, min_values,
-        return_index_list=return_index_list)
+
+    return _sigmacut(
+        np.array(x).astype(float).flatten(), sigma, min_values,
+        central_value=central_value, return_index_list=return_index_list)
+
+def _sigmacut(x, sigma, min_values, central_value=None,
+              return_index_list=False):
+    """Sigma cut of a 1D vector of floats. See :py:meth:`~sigmacut`"""
+    index_list = np.arange(x.size)
+    nans = np.isnan(x)
+    if nans.any():
+        index_list = index_list[~nans]
+        x = x[~nans]
+
+    while True:
+        # the median and the std of an empty distribution are NaN
+        center = np.nanmedian(x) if central_value is None else central_value
+        limit = sigma * np.nanstd(x)
+        ok = (x < center + limit) * (x > center - limit)
+        new_sz = np.count_nonzero(ok)
+        if new_sz == x.size or new_sz <= min_values:
+            break
+        x = x[ok]
+        index_list = index_list[ok]
+
+    if return_index_list:
+        return x, index_list
+    return x
+
+def meansigcut2d(x, sigma=3, min_values=3, axis=0):
+    """Return the sigma cut mean of a 2d array along a given axis.
+
+    :param x: The 2d array
+
+    :param sigma: (Optional) Number of sigma above which values are
+      considered as deviant (default 3)
+
+    :param min_values: (Optional) Minimum number of values to return
+      (default 3)
+
+    :param axis: (Optional) Axis number. Must be 0 or 1 (default 0).
+    """
+    x = np.asarray(x, dtype=float)
+    if axis == 0:
+        x = x.T
+    return np.array([np.nanmean(_sigmacut(iline, sigma, min_values))
+                     for iline in x], dtype=float)
+
+def part_value(distrib, coeff):
+    """Return the value lying between two parts of a partition
+
+    The partition process is nan robusts. It is made over a
+    distribution cleaned from nans.
+
+    :param distrib: A 1D array of floats.
+
+    :param coeff: Partition coefficient (must be >= 0. and <= 1.). If
+      0 return the min of the distribution and if 1 return the max.
+    """
+    coeff = max(0., min(1., coeff)) # coeff is coerced between 0 and 1
+    if coeff == 0:
+        return np.nanmin(distrib)
+    if coeff == 1:
+        return np.nanmax(distrib)
+
+    cleaned_distrib = distrib[~np.isnan(distrib)]
+    k = max(1, min(int(coeff * cleaned_distrib.size),
+                   cleaned_distrib.size - 1))
+    return np.partition(cleaned_distrib, k)[k]

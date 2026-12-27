@@ -259,11 +259,6 @@ def compute_flux_calibration_vector(re_spectrum, th_spectrum,
         re_spectrum, th_spectrum)
 
 
-    ## import pylab as pl
-    ## pl.plot(std_cm1_axis, re_spectrum * flux_calibf)
-    ## pl.plot(std_cm1_axis, th_spectrum)
-    ## pl.show()
-
     logging.info('Mean theoretical flux of the star: %e ergs/cm^2/A/s'%orb.utils.stats.robust_mean(th_spectrum))
     logging.info('Mean flux of the star in the cube: %e ADU/A/s'%orb.utils.stats.robust_mean(re_spectrum))
     logging.info('Mean Flambda calibration: %e ergs/cm^2/[ADU]'%np.nanmean(flux_calibf[~np.isnan(th_spectrum)]))

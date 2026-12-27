@@ -1,7 +1,7 @@
-"""Tests of the compiled extensions orb.cutils and orb.cgvar.
+"""Tests of the functions which were formerly compiled with Cython.
 
-These functions are the candidates for a rewrite (numba or pure numpy): the
-reference values stored here must be reproduced by any new implementation.
+The reference values come from the Cython version. orb.cutils and orb.cgvar
+only give access to these functions with their former names.
 """
 import numpy as np
 import pytest
@@ -243,3 +243,20 @@ def test_cgvar_sincgauss(ref, erf):
         ref.check(key + '_re_sdev', gvar.sdev(re), rtol=1e-5, atol=1e-10)
         ref.check(key + '_im_mean', gvar.mean(im), rtol=1e-6, atol=1e-10)
         ref.check(key + '_im_sdev', gvar.sdev(im), rtol=1e-5, atol=1e-10)
+
+
+def test_im2rgba():
+    """All the pixels, then only the pixels which are not computed yet."""
+    import matplotlib.cm
+    mapper = matplotlib.cm.ScalarMappable(cmap='gray')
+    im = np.array([[0., 1., 2.], [3., np.nan, -1.]])
+    done = np.zeros(im.shape, dtype=np.uint8)
+    rgba = cutils.im2rgba(im, mapper, 0., 2., 0, 2, 0, 3, done, None)
+    assert rgba.shape == (3, 2, 4)
+    np.testing.assert_array_equal(
+        rgba[:, :, 0].T, [[0, 127, 255], [255, 255, 0]])
+    done[:] = 1
+    done[0, 0] = 0
+    rgba = cutils.im2rgba(im + 2., mapper, 0., 2., 0, 2, 0, 3, done, rgba)
+    np.testing.assert_array_equal(
+        rgba[:, :, 0].T, [[255, 127, 255], [255, 255, 0]])

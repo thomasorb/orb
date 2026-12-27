@@ -32,13 +32,14 @@ import datetime
 
 import orb.core
 import orb.old
+import orb.utils.image
+import orb.utils.spectrum
 import orb.utils.io
 import orb.utils.misc
 import orb.utils.astrometry
 import orb.utils.err
 import orb.fft
 import orb.image
-import orb.cutils
 import orb.version
 import astropy.io.fits
 
@@ -357,7 +358,7 @@ class HDFCube(orb.core.WCSData):
         """
         return orb.utils.misc.get_mask_from_ds9_region_file(
             region, [0, self.dimx], [0, self.dimy], integrate=integrate,
-            header=self.get_header())
+            header=self.get_header)
     
 
     def get_data_from_region(self, region):
@@ -526,7 +527,7 @@ class HDFCube(orb.core.WCSData):
           containing star-like objects (a linear interpolation must
           be done in this case).
         """
-        resized_cube = np.empty((size_x, size_y, self.dimz), dtype=self.dtype)
+        resized_cube = np.empty((size_x, size_y, self.dimz), dtype=float)
         x = np.arange(self.dimx)
         y = np.arange(self.dimy)
         x_new = np.linspace(0, self.dimx, num=size_x)
@@ -607,6 +608,14 @@ class HDFCube(orb.core.WCSData):
         return df
             
     
+    def _get_deep_frame_data(self):
+        """Return the deep frame as a simple array. Much faster than
+        get_deep_frame().data when the deep frame is already loaded.
+        """
+        deep_frame = getattr(self, 'deep_frame', None)
+        if isinstance(deep_frame, np.ndarray): return deep_frame
+        return self.get_deep_frame().data
+
     def get_phase_maps(self):
         """Return a PhaseMaps instance if phase maps are set
         """
@@ -790,7 +799,7 @@ class HDFCube(orb.core.WCSData):
         progress = orb.core.ProgressBar(self.dimz)
         for iz in range(self.dimz):
             progress.update(iz, info='Exporting frame {}'.format(iz))
-            shdu.write(self[:,:,iz].real.astype(np.float32).T * flambda[iz])
+            shdu.write((self[:,:,iz].real.T * flambda[iz]).astype(np.float32))
             #shdu.write(np.zeros((self.dimy, self.dimx), dtype=np.float32))
             
         progress.end()
@@ -1115,7 +1124,7 @@ class HDFCube(orb.core.WCSData):
             "Data must have 3 dimensions. Use fit_stars_in_frame method instead")
         
         if add_cube is not None:
-            if np.size(add_cube) >= 2:
+            if len(add_cube) >= 2:
                 added_cube = add_cube[0]
                 added_cube_scale = add_cube[1]
                 if not isinstance(added_cube, Cube):
@@ -1198,7 +1207,6 @@ class HDFCube(orb.core.WCSData):
                          'import orb.image',
                          "import numpy as np",
                          "import math",
-                         "import orb.cutils",
                          "import warnings",
                          "from orb.utils.astrometry import *")))
                     for ijob in range(ncpus)]
@@ -1680,11 +1688,11 @@ class Cube(HDFCube):
 
     def get_uncalibrated_filter_bandpass(self):
         """Return filter bandpass as two 2d matrices (min, max) in pixels"""
-        filterfile = FilterFile(self.get_param('filter_name'))
+        filterfile = orb.core.FilterFile(self.get_param('filter_name'))
         filter_min_cm1, filter_max_cm1 = orb.utils.spectrum.nm2cm1(
             filterfile.get_filter_bandpass())[::-1]
         
-        cm1_axis_step_map = orb.cutils.get_cm1_axis_step(
+        cm1_axis_step_map = orb.utils.spectrum.get_cm1_axis_step(
             self.dimz, self.params.step) * self.get_calibration_coeff_map()
 
         cm1_axis_min_map = (self.params.order / (2 * self.params.step)
@@ -1861,6 +1869,9 @@ class FDCube(orb.core.Tools):
     This is a basic class which is mainly used to export data into an
     hdf5 cube.
     """
+
+    _parallel_access_to_data = False # if True, frames are loaded in parallel
+    _silent_load = False # if True, nothing is printed when loading data
 
     def __init__(self, image_list_path, image_mode='classic',
                  chip_index=1, no_sort=False, silent_init=False, 
@@ -2111,7 +2122,7 @@ class FDCube(orb.core.Tools):
         else:
             if image is None:
                 section = np.copy(
-                    hdu[0].section[y_slice, x_slice].transpose())
+                    hdu.section[y_slice, x_slice].transpose())
             else: 
                 section = image[y_slice, x_slice].transpose()
         del hdu
@@ -2513,7 +2524,7 @@ class SpectralCube(Cube):
             corr=calib_coeff)
         
         # compute counts and err
-        counts = np.nansum(self.get_deep_frame().data[tuple(region)])
+        counts = np.nansum(self._get_deep_frame_data()[tuple(region)])
         err = np.ones(self.dimz, dtype=float) * np.sqrt(counts  * self.get_gain())
         err = orb.core.Cm1Vector1d(err, axis, params=params)
         if isinstance(self.params.flambda, float):
@@ -2631,7 +2642,7 @@ class SpectralCube(Cube):
                 region,
                 [0, self.dimx],
                 [0, self.dimy],
-                header=self.get_header(),
+                header=self.get_header,
                 integrate=integrate)
         else: return region
 

@@ -21,6 +21,7 @@
 ## along with ORB.  If not, see <http://www.gnu.org/licenses/>.
 
 import logging
+import numba
 import time
 import sys
 import numpy as np
@@ -34,8 +35,6 @@ import gvar
 import orb.utils.vector
 import orb.utils.spectrum
 import orb.utils.stats
-import orb.utils.filters
-import orb.cutils
 import orb.constants
 
 
@@ -378,14 +377,40 @@ def indft(a, x):
       ifft. Note that the ifft is of course much faster to
       compute. This vector may have any length.
     """
-    return orb.cutils.indft(a.astype(float), x.astype(float))
+    return _dft(np.ascontiguousarray(a, dtype=float),
+                np.ascontiguousarray(x, dtype=float), 1.) / a.size
+
+@numba.njit(cache=True)
+def _dft(a, x, sign):
+    """Discret Fourier Transform of a real vector at any position.
+
+    :param a: Vector to transform
+
+    :param x: Positions of the output samples
+
+    :param sign: Sign of the exponential (-1 or 1)
+    """
+    f = np.empty(x.size, dtype=np.complex128)
+    for m in range(x.size):
+        real = 0.
+        imag = 0.
+        for n in range(a.size):
+            # note: the phase has always been computed in single precision
+            angle = np.float64(
+                np.float32(2. * math.pi * x[m] * n / a.size))
+            real += a[n] * math.cos(angle)
+            imag += a[n] * math.sin(angle)
+        f[m] = complex(real, sign * imag)
+    return f
 
 def spectrum_mean_energy(spectrum):
     """Return the mean energy of a spectrum by channel.
 
     :param spectrum: a 1D spectrum
+
+    .. note:: NaNs are counted as zeros.
     """
-    return orb.cutils.spectrum_mean_energy(spectrum)
+    return math.sqrt(np.nansum(np.abs(spectrum)**2)) / np.size(spectrum)
 
 def interf_mean_energy(interf):
     """Return the mean energy of an interferogram by step.
@@ -401,7 +426,10 @@ def interf_mean_energy(interf):
 
     .. note:: NaNs are set to 0.
     """
-    return orb.cutils.interf_mean_energy(interf)
+    energy_sum = np.nansum((interf.real - np.nanmean(interf.real))**2)
+    if np.iscomplexobj(interf):
+        energy_sum += np.nansum((interf.imag - np.nanmean(interf.imag))**2)
+    return math.sqrt(energy_sum / np.size(interf))
 
 def phase_model(sigma, sigmaref, p):
     """Phase model

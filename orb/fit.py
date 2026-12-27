@@ -46,10 +46,10 @@ import orb.utils.fft
 import orb.constants
 import orb.utils.spectrum
 import orb.utils.fit
+import orb.utils.fitmodel
 import orb.utils.stats
 import orb.utils.validate
 import orb.utils.err
-import orb.cutils
 
 from orb.core import Lines, FilterFile, Axis
 import orb.core
@@ -78,6 +78,11 @@ class FitVector(object):
 
     max_fev = 5000
     fit_tol = None
+
+    compiled = None
+    """Compiled version of the combined models (see
+    :py:mod:`orb.utils.fitmodel`). None if the models cannot be
+    compiled."""
     
     def __init__(self, vector, models, params, 
                  fit_tol=1e-8, signal_range=None, 
@@ -382,6 +387,10 @@ class FitVector(object):
 
         :param *all_p_free: Vector of free parameters.
         """
+        if self.compiled is not None:
+            return self.compiled.get_model(
+                np.array(all_p_free, dtype=float), self._get_channels_range())
+
         all_p_free = self._all_p_arr2dict(all_p_free)
         
         out = self.get_model(all_p_free, x=x)
@@ -394,6 +403,50 @@ class FitVector(object):
                 out[0][np.min(self.signal_range):np.max(self.signal_range)],
                 out[1][np.min(self.signal_range):np.max(self.signal_range)]))
             
+
+    def _get_channels_range(self):
+        """Return the signal range as a tuple (min, max)"""
+        return int(np.min(self.signal_range)), int(np.max(self.signal_range))
+
+    def _get_jacobian_onrange(self, x, *all_p_free):
+        """Return the derivatives of the model with respect to the free
+        parameters in the signal range. Can only be used if the
+        models are compiled.
+
+        .. note:: This function has been defined only to be used with
+          scipy.optimize.curve_fit.
+
+        :param x: Not used.
+
+        :param *all_p_free: Vector of free parameters.
+        """
+        return self.compiled.get_jacobian(
+            np.array(all_p_free, dtype=float), self._get_channels_range())
+
+    def _get_fitted_models(self, fit_p):
+        """Return the fitted model and its components without their
+        uncertainties. Same output as :py:meth:`fit.FitVector.get_model`
+        with return_models set to True. Can only be used if the models
+        are compiled.
+
+        :param fit_p: dict of the fitted free parameters.
+        """
+        p_arr = np.empty(len(self.all_keys_index), dtype=float)
+        for key in self.all_keys_index:
+            p_arr[self.all_keys_index[key]] = gvar.mean(fit_p[key])
+        model, lines, continuum = self.compiled.get_components(p_arr)
+
+        models = dict()
+        for imodel, ip_free in zip(self.models, self._all_p_dict2list(fit_p)):
+            if isinstance(imodel, LinesModel):
+                icomp = lines
+            elif isinstance(imodel, ContinuumModel):
+                icomp = continuum
+            else:
+                icomp = imodel.get_model(
+                    np.arange(self.vector.shape[0], dtype=float), ip_free)
+            models[imodel.__class__.__name__] = icomp
+        return model, models
 
     def _get_vector_onrange(self):
         """Return the part of the vector contained in the signal
@@ -429,17 +482,16 @@ class FitVector(object):
 
         This is the central function of the class.
 
-        :param compute_mcmc_error: (Optional) Compute Markov chain
-          Monte-Carlo error on the fit parameters (Uncertainty
-          estimates might be slighly better constrained but computing
-          time can be orders of magnitude longer) (default False).
+        :param compute_mcmc_error: (Optional) Not implemented anymore,
+          must be False.
         """
+        if compute_mcmc_error:
+            raise NotImplementedError('MCMC uncertainties are not available')
+
         all_args = dict(locals()) # used in case fit is retried (must stay
                                   # at the very beginning of the
                                   # function ;)
 
-        MCMC_RANDOM_COEFF = 1e-2
-        
         start_time = time.time()
         priors_dict = self._all_p_list2dict(self.priors_list)
         bounds_dict = self._all_p_list2dict(self.bounds_list)
@@ -452,6 +504,16 @@ class FitVector(object):
             upper_bounds_arr[self.all_keys_index[key]] = bounds_dict[key][1]
         bounds = (lower_bounds_arr, upper_bounds_arr)
 
+        if self.vector_imag is None and self.signal_range is not None:
+            self.compiled = orb.utils.fitmodel.compile_model(
+                self.models, self.models_operation, self.vector.shape[0],
+                self.all_keys_index)
+
+        if self.compiled is not None:
+            jac = self._get_jacobian_onrange
+        else:
+            jac = None # finite differences
+
         if not self.nofit:
             try:
                 fit_results = scipy.optimize.curve_fit(
@@ -461,6 +523,7 @@ class FitVector(object):
                     #sigma=self._get_sigma_onrange(),
                     bounds=bounds,
                     p0=priors_arr,
+                    jac=jac,
                     #ftol=5e-6, xtol=5e-6,
                     method='trf',
                     full_output=True,
@@ -541,9 +604,12 @@ class FitVector(object):
             returned_data['iter_nb'] = fit.fitter_results['nfev']
 
             ## get fit model
-            _model, _models = self.get_model(
-                fit_p,
-                return_models=True)
+            if self.nogvar and self.compiled is not None:
+                _model, _models = self._get_fitted_models(fit_p)
+            else:
+                _model, _models = self.get_model(
+                    fit_p,
+                    return_models=True)
             if self.vector_imag is not None:
                 _model = orb.utils.vector.float2complex(_model)
                 for ikey in _models:
@@ -600,12 +666,6 @@ class FitVector(object):
             returned_data['ks_pvalue'] = scipy.stats.kstest(
                 residual / np.std(orb.utils.stats.sigmacut(residual)), 'norm')[1]
 
-
-            # compute MCMC uncertainty estimates
-            if compute_mcmc_error:
-                sigma = np.nanstd(last_diff)
-                returned_data['fit_params_err_mcmc'] = self._compute_mcmc_error(
-                    fit[0], cov_diag, sigma)
 
             returned_data['logGBF'] = fit.logGBF
             returned_data['fit_time'] = time.time() - start_time
@@ -1262,13 +1322,13 @@ class LinesModel(Model):
     .. note::
       Line shapes (fmodel keyword):
       
-      * **gaussian**: A classical gaussian line shape. See :py:meth:`cutils.gaussian1d`.
+      * **gaussian**: A classical gaussian line shape. See :py:meth:`orb.utils.spectrum.gaussian1d`.
       
       * **sinc**: A pure sinc line shape, True interferometric line shape
         if lines are strongly unresolved and if the interferometer has
         no assymetry (generally good on SITELLE/SpIOMM low res cubes
         --i.e. less than 500 steps-- if the line SNR is not too high
-        --i.e. < 50--). See :py:meth:`cutils.sinc1d`.
+        --i.e. < 50--). See :py:meth:`orb.utils.spectrum.sinc1d`.
       
       * **sinc2**: sinc2 = sqrt(sinc**2.). Can be used for spectra not
         corrected in phase (where the absolute value of the complex
@@ -1280,7 +1340,7 @@ class LinesModel(Model):
         takes much more time to compute because of the generally very
         small value of sigma. This can be used to fit resolved lines,
         like e.g. Halpha in absorption or active nucleus with broader
-        emission. See :py:meth:`cutils.sincgauss1d`.
+        emission. See :py:meth:`orb.utils.spectrum.sincgauss1d`.
       
     """
 
@@ -1882,11 +1942,11 @@ class Cm1LinesModel(LinesModel):
         
         self.correction_coeff = self.nm_laser_obs / self.nm_laser
 
-        self.axis_min = orb.cutils.get_cm1_axis_min(
+        self.axis_min = orb.utils.spectrum.get_cm1_axis_min(
             self.step_nb, self.step, self.order,
             corr=self.correction_coeff)
     
-        self.axis_step = orb.cutils.get_cm1_axis_step(
+        self.axis_step = orb.utils.spectrum.get_cm1_axis_step(
             self.step_nb, self.step, corr=self.correction_coeff)
 
 
@@ -1910,14 +1970,6 @@ class NmLinesModel(Cm1LinesModel):
     def parse_dict(self):
         """Parse input dictionary :py:attr:`fit.Model.p_dict`"""
         raise Exception('Not re-implemented')
-        Cm1LinesModel.parse_dict(self)
-        
-        self.axis_min = orb.cutils.get_nm_axis_min(
-            self.step_nb, self.step, self.order,
-            corr=self.correction_coeff)
-        self.axis_step = orb.cutils.get_nm_axis_step(
-            self.step_nb, self.step, self.order,
-            corr=self.correction_coeff)
 
 ################################################
 #### CLASS Params ##############################
@@ -2189,11 +2241,11 @@ class Cm1InputParams(InputParams):
         self.allparams = Params()
         self.allparams.update(self.base_params)
         
-        self.axis_min = orb.cutils.get_cm1_axis_min(self.base_params.step_nb,
+        self.axis_min = orb.utils.spectrum.get_cm1_axis_min(self.base_params.step_nb,
                                                 self.base_params.step,
                                                 self.base_params.order,
                                                 corr=self.base_params.axis_corr_proj)
-        self.axis_step = orb.cutils.get_cm1_axis_step(self.base_params.step_nb,
+        self.axis_step = orb.utils.spectrum.get_cm1_axis_step(self.base_params.step_nb,
                                                    self.base_params.step,
                                                    corr=self.base_params.axis_corr_proj)
         self.axis_max = self.axis_min + (self.base_params.step_nb - 1) * self.axis_step
@@ -2640,10 +2692,8 @@ def _fit_lines_in_spectrum(spectrum, ip, fit_tol=1e-10,
     :param fit_tol: (Optional) Tolerance on the fit value (default
       1e-10).
 
-    :param compute_mcmc_error: (Optional) If True, uncertainty
-      estimates are computed from a Markov chain Monte-Carlo
-      algorithm. If the estimates can be better constrained, the
-      fitting time is orders of magnitude longer (default False).
+    :param compute_mcmc_error: (Optional) Not implemented anymore, must
+      be False.
 
     :param max_iter: (Optional) Maximum number of iterations (default None)
 
@@ -2813,10 +2863,8 @@ def fit_lines_in_spectrum(spectrum, lines, step, order, nm_laser,
       velocity guess). The quality of this guess depends strongly on
       the spectrum noise. Try avoid using it with low a SNR spectrum.
 
-    :param compute_mcmc_error: (Optional) If True, uncertainty
-      estimates are computed from a Markov chain Monte-Carlo
-      algorithm. If the estimates can be better constrained, the
-      fitting time is orders of magnitude longer (default False).
+    :param compute_mcmc_error: (Optional) Not implemented anymore, must
+      be False.
 
     :param max_iter: (Optional) Maximum number of iterations (default None)
 
@@ -2911,10 +2959,8 @@ def fit_lines_in_vector(vector, lines, fwhm_guess, fit_tol=1e-10,
     :param fit_tol: (Optional) Tolerance on the fit value (default
       1e-10).
 
-    :param compute_mcmc_error: (Optional) If True, uncertainty
-      estimates are computed from a Markov chain Monte-Carlo
-      algorithm. If the estimates can be better constrained, the
-      fitting time is orders of magnitude longer (default False).
+    :param compute_mcmc_error: (Optional) Not implemented anymore, must
+      be False.
 
     :param max_iter: (Optional) Maximum number of iterations (default None)
 
@@ -3114,54 +3160,3 @@ def create_cm1_lines_model(lines_cm1, amp, step, order, resolution,
     return create_cm1_lines_model_raw(
         lines_cm1, amp, step, order, total_step_nb, orb.utils.spectrum.theta2corr(theta),
         zpd_index, vel=vel, sigma=sigma, alpha=alpha, fmodel=fmodel)
-
-def create_lines_model(lines, amp, fwhm, step_nb, line_shift=0.,
-                       sigma=0., alpha=0., fmodel='sincgauss'):
-    """Return a simple emission-line spectrum model with no physical units.
-
-    :param lines: lines channels.
-    
-    :param amp: Amplitude (must have the same size as lines).
-    
-    :param fwhm: lines FWHM (in channels).
-    
-    :param step_nb: Number of steps of the spectrum.
-    
-    :param line_shift: (Optional) Global shift applied to all the
-      lines (in channels, default 0.)
-    
-    :param sigma: (Optional) Sigma of the lines (in channels, default
-      0.)
-
-    :param alpha: (Optional) Phase coefficient of the lines (default
-      0.)
-
-    :param fmodel: (Optional) Lines model. Can be 'gaussian', 'sinc',
-      'sincgauss', 'sincphased', 'sincgaussphased' (default sincgauss).
-    """
-    if np.size(amp) != np.size(lines):
-        raise Exception('The number of lines and the length of the amplitude vector must be the same')
-
-    lines_model = LinesModel(    
-        {'line_nb':np.size(lines),
-         'amp_def':'free',
-         'fwhm_def':'1',
-         'pos_guess':lines,
-         'pos_cov':line_shift,
-         'pos_def':'1',
-         'fmodel':fmodel,
-         'fwhm_guess':fwhm,
-         'sigma_def':'1',
-         'sigma_guess':sigma,
-         'sigma_cov':0., # never more than 0.
-         'alpha_def':'1',
-         'alpha_guess':alpha,
-         'alpha_cov':0.}) # never more than 0.
-    p_free = dict(lines_model.p_free)
-    for iline in range(np.size(lines)):
-        p_free[lines_model._get_ikey('amp', iline)] = amp[iline]
-    lines_model.set_p_free(p_free)
-    spectrum = lines_model.get_model(np.arange(step_nb))
-    #model, models = lines_model.get_model(np.arange(step_nb), return_models=True)
-    return spectrum
-

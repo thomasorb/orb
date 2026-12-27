@@ -22,7 +22,6 @@
 
 import orb.core
 import orb.utils.photometry
-import orb.utils.filters
 import orb.utils.spectrum
 import orb.utils.vector
 import orb.utils.io
@@ -31,6 +30,7 @@ import astropy.io.fits as pyfits
 
 import numpy as np
 import logging
+import os
 import scipy.optimize
 
 #################################################
@@ -452,17 +452,5 @@ class Standard(orb.core.Tools):
         :param airmass: (Optional) Airmass (default 1)    
         """
         raise NotImplementedError('must be reimplemented')
-        star_flux = self.compute_star_flux_in_frame(
-            step, order, filter_name,
-            camera_number, airmass=airmass)
-        
-        dimx = self.config['CAM{}_DETECTOR_SIZE_X'.format(camera_number)]
-        dimy = self.config['CAM{}_DETECTOR_SIZE_Y'.format(camera_number)]
-        fov = self.config['FIELD_OF_VIEW_{}'.format(camera_number)]
-        plate_scale = fov / max(dimx, dimy) * 60 # arcsec
-        return orb.utils.photometry.compute_optimal_texp(
-            star_flux, seeing,
-            plate_scale,
-            saturation=saturation)
 
 

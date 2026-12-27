@@ -29,18 +29,18 @@ orb.utils.fft module
     :undoc-members:
     :show-inheritance:
 
-orb.utils.filters module
-------------------------
-
-.. automodule:: orb.utils.filters
-    :members:
-    :undoc-members:
-    :show-inheritance:
-
 orb.utils.fit module
 --------------------
 
 .. automodule:: orb.utils.fit
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
+orb.utils.fitmodel module
+-------------------------
+
+.. automodule:: orb.utils.fitmodel
     :members:
     :undoc-members:
     :show-inheritance:

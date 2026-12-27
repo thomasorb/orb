@@ -23,6 +23,7 @@
 import logging
 from scipy import optimize, interpolate, signal
 import math
+import numba
 import numpy as np
 import warnings
 import astropy
@@ -35,8 +36,8 @@ import pandas
 import os
 import sys
     
-import orb.cutils
 import orb.utils.stats
+import orb.utils.spectrum
 import orb.utils.image
 import orb.utils.vector
 import orb.utils.parallel
@@ -47,6 +48,234 @@ import orb.utils.validate
 import copy
 
 
+
+##################################################
+#### COMPILED FUNCTIONS ##########################
+##################################################
+
+@numba.njit(cache=True, error_model="numpy")
+def _fill_gaussian_array2d(arr, h, a, dx, dy, fwhm):
+    """Compiled core of :py:meth:`~gaussian_array2d`"""
+    w = fwhm / (2. * math.sqrt(2. * math.log(2.)))
+    for ii in range(arr.shape[0]):
+        for ij in range(arr.shape[1]):
+            r = math.sqrt((ii - dx)**2 + (ij - dy)**2)
+            arr[ii,ij] = h + a * math.exp(-r**2 / (2. * w**2))
+
+@numba.njit(cache=True, error_model="numpy")
+def _surface_value(dimx, dimy, xc, yc, rmin, rmax, sub_div):
+    """Compiled core of :py:meth:`~surface_value`"""
+    S = np.zeros((dimx, dimy))
+    # center and radii in sub-pixels
+    xc = (xc + 0.5) * sub_div - 0.5
+    yc = (yc + 0.5) * sub_div - 0.5
+    rmin *= sub_div
+    rmax *= sub_div
+
+    # surface of a pixel as a function of the number of its sub-pixels which
+    # are in the annulus
+    surface = np.zeros(sub_div**2 + 1)
+    for ik in range(sub_div**2):
+        surface[ik + 1] = surface[ik] + 1. / sub_div**2
+
+    # Only the pixels crossed by a border of the annulus must be divided.
+    # The others are completely in or out, given the distance of their
+    # center and their half diagonal (+ a security margin)
+    half_size = (sub_div - 1) / 2.
+    half_diag = half_size * math.sqrt(2.) + 1e-3
+    for ii in range(dimx):
+        for ij in range(dimy):
+            r = math.sqrt((ii * sub_div + half_size - xc)**2
+                          + (ij * sub_div + half_size - yc)**2)
+            if r + half_diag < rmin or r - half_diag > rmax:
+                continue
+            nb = 0
+            if r - half_diag > rmin and r + half_diag < rmax:
+                nb = sub_div**2
+            else:
+                for isub in range(ii * sub_div, (ii + 1) * sub_div):
+                    for jsub in range(ij * sub_div, (ij + 1) * sub_div):
+                        r = math.sqrt((isub - xc)**2 + (jsub - yc)**2)
+                        if rmin <= r <= rmax: nb += 1
+            S[ii, ij] = surface[nb]
+    return S
+
+@numba.njit(cache=True)
+def _brute_photometry(im, star_list, kernel, box_size):
+    """Compiled core of :py:meth:`~brute_photometry`"""
+    total_flux = 0.
+    for istar in range(star_list.shape[0]):
+        ix = star_list[istar,0]
+        iy = star_list[istar,1]
+        if np.isnan(ix) or np.isnan(iy): continue
+        x_min = int(ix - box_size // 2)
+        y_min = int(iy - box_size // 2)
+        if (ix + box_size < im.shape[0] and iy + box_size < im.shape[1]
+            and x_min > 0 and y_min > 0):
+            for ii in range(box_size):
+                for ij in range(box_size):
+                    val = im[x_min + ii, y_min + ij] * kernel[ii, ij]
+                    if not np.isnan(val):
+                        total_flux += val
+    return total_flux
+
+@numba.njit(cache=True, error_model="numpy")
+def _get_stars_params(p, star_nb, center_x, center_y):
+    """Return the parameters of each star of a multiple fit.
+
+    :param p: Vector of all the parameters of the fit. The first
+      parameters are those of the stars (star_nb heights, star_nb
+      amplitudes, star_nb x, star_nb y, star_nb FWHM) and the last 7 are
+      the covarying ones (see :py:meth:`~multi_fit_stars`).
+
+    :param star_nb: Number of stars
+
+    :param center_x: X position of the center of rotation
+
+    :param center_y: Y position of the center of rotation
+
+    :return: An array of shape (star_nb, 5): height, amplitude, x, y, FWHM.
+    """
+    params = np.empty((star_nb, 5))
+    cov_p = p[5 * star_nb:]
+    height, dx, dy, fwhm = cov_p[0], cov_p[1], cov_p[2], cov_p[3]
+    zx, zy, angle = cov_p[4], cov_p[5], cov_p[6]
+    for istar in range(star_nb):
+        params[istar,0] = p[istar] + height
+        params[istar,1] = p[star_nb + istar]
+        params[istar,2], params[istar,3] = orb.utils.image._transform_A_to_B(
+            p[2 * star_nb + istar], p[3 * star_nb + istar], -dx, -dy,
+            math.radians(angle), 0., 0., center_x, center_y, zx, zy)
+        # the covarying FWHM is best interpreted as the convolution of the
+        # original gaussian with another gaussian psf: the FWHM of two
+        # convoluted gaussians is the quadratic sum of their FWHM.
+        params[istar,4] = math.sqrt(p[4 * star_nb + istar]**2 + fwhm**2)
+    return params
+
+@numba.njit(cache=True, error_model="numpy")
+def _get_stars_residuals(frame, params, box_size, saturation):
+    """Return the difference between the model of each star and the frame
+
+    :param frame: Frame
+
+    :param params: Stars parameters (see :py:meth:`~_get_stars_params`)
+
+    :param box_size: Size of the box around a star (must be odd)
+
+    :param saturation: If > 0, all the pixels above are set to NaN.
+
+    :return: An array of shape (star_nb, box_size, box_size). Pixels out
+      of the frame are set to NaN. If the box around the star is cut by a
+      border, the remaining pixels are put at the beginning of the array.
+    """
+    dimx, dimy = frame.shape
+    star_nb = params.shape[0]
+    res = np.full((star_nb, box_size, box_size), np.nan)
+    star = np.empty((box_size, box_size))
+    hsz = box_size // 2
+    for istar in range(star_nb):
+        height, amplitude = params[istar,0], params[istar,1]
+        x, y, fwhm = params[istar,2], params[istar,3], params[istar,4]
+        if not (abs(x) < 1e9 and abs(y) < 1e9): continue # NaN or diverging
+        ix = int(x)
+        iy = int(y)
+        _fill_gaussian_array2d(
+            star, 0., amplitude, x - ix + box_size / 2. - 0.5,
+            y - iy + box_size / 2. - 0.5, fwhm)
+        x_min, x_max, y_min, y_max = orb.utils.image._get_box_coords(
+            ix, iy, box_size, 0, dimx, 0, dimy)
+        # first pixel of the box in the frame
+        x0 = hsz - (ix - x_min)
+        y0 = hsz - (iy - y_min)
+        sizex = min(x_max - x_min, box_size - x0)
+        sizey = min(y_max - y_min, box_size - y0)
+        if (sizex <= 1 or sizey <= 1
+            or x_min + sizex > dimx or y_min + sizey > dimy): continue
+        for ii in range(sizex):
+            for ij in range(sizey):
+                data = frame[x_min + ii, y_min + ij]
+                if saturation > 0. and data >= saturation: continue
+                res[istar, ii, ij] = (star[x0 + ii, y0 + ij] + height) - data
+    return res
+
+##################################################
+#### FUNCTIONS ###################################
+##################################################
+
+def gaussian_array2d(h, a, dx, dy, fwhm, nx, ny):
+    """Return the 2D profile of a gaussian
+
+    :param h: Height
+    :param a: Amplitude
+    :param dx: X position
+    :param dy: Y position
+    :param fwhm: FWHM
+    :param nx: X dimension of the output array
+    :param ny: Y dimension of the output array
+    """
+    arr = np.empty((int(nx), int(ny)), dtype=float)
+    _fill_gaussian_array2d(arr, float(h), float(a), float(dx), float(dy),
+                           float(fwhm))
+    return arr
+
+def moffat_array2d(h, a, dx, dy, fwhm, beta, nx, ny):
+    """Return the 2D profile of a moffat
+
+    :param h: Height
+    :param a: Amplitude
+    :param dx: X position
+    :param dy: Y position
+    :param fwhm: FWHM
+    :param beta: Beta
+    :param nx: X dimension of the output array
+    :param ny: Y dimension of the output array
+    """
+    if not beta > 0.:
+        return np.full((nx, ny), np.nan)
+    alpha = fwhm / (2. * math.sqrt(2.**(1. / beta) - 1.))
+    x, y = np.ogrid[0:nx, 0:ny]
+    return h + a * (1. + ((x - dx)**2 + (y - dy)**2) / alpha**2)**(-beta)
+
+def surface_value(dimx, dimy, xc, yc, rmin, rmax, sub_div):
+    """Return an approximation of the surface value of a pixel given
+    the min and max radius of an annulus in pixels.
+
+    :param dimx: dimension of the box along x
+
+    :param dimy: dimension of the box along y
+
+    :param xc: center of the annulus along x
+
+    :param yc: center of the annulus along y
+
+    :param rmin: min radius of the annulus
+
+    :param rmax: max radius of the annulus
+
+    :param sub_div: Number of subdivisions to make (the higher,the
+      better but the longer too)
+    """
+    return _surface_value(int(dimx), int(dimy), float(xc), float(yc),
+                          float(rmin), float(rmax), int(sub_div))
+
+def brute_photometry(im, star_list, kernel, box_size):
+    """Return the sum of the flux of the stars of a list, weighted by a
+    kernel. Stars too near the borders are not counted.
+
+    :param im: Image
+
+    :param star_list: Positions of the stars as an array of shape
+      (star_nb, 2)
+
+    :param kernel: Weight of the pixels of the box, an array of shape
+      (box_size, box_size)
+
+    :param box_size: Size of the box around each star.
+    """
+    return _brute_photometry(np.ascontiguousarray(im, dtype=float),
+                             np.ascontiguousarray(star_list, dtype=float),
+                             np.ascontiguousarray(kernel, dtype=float),
+                             int(box_size))
 
 ##################################################
 #### CLASS PSF ###################################
@@ -203,7 +432,7 @@ class Moffat(PSF):
         :param nx: Length of the returned array along x axis
         :param ny: Length of the returned array along y axis
         """
-        return np.array(orb.cutils.moffat_array2d(
+        return np.array(moffat_array2d(
             float(self.params['height']), float(self.params['amplitude']),
             float(self.params['x']), float(self.params['y']),
             float(self.params['fwhm']), self.params['beta'], int(nx), int(ny)))
@@ -313,7 +542,7 @@ class Gaussian(PSF):
         :param nx: Length of the returned array along x axis
         :param ny: Length of the returned array along y axis
         """
-        return np.array(orb.cutils.gaussian_array2d(float(self.params['height']),
+        return np.array(gaussian_array2d(float(self.params['height']),
                                                 float(self.params['amplitude']),
                                                 float(self.params['x']),
                                                 float(self.params['y']),
@@ -475,7 +704,7 @@ def fit_star(star_box, profile_name='gaussian', fwhm_pix=None,
         if fwhm is not None:
             # if FWHM is known sky pixels are considered to be at more
             # than 3 sigma of the guessed star position
-            S_sky = orb.cutils.surface_value(
+            S_sky = surface_value(
                 data.shape[0], data.shape[1],
                 posx, posy, FWHM_SKY_COEFF * fwhm,
                 max(data.shape[0], data.shape[1]), SUB_DIV)
@@ -800,7 +1029,7 @@ def aperture_photometry(star_box, fwhm_guess, background_guess=None,
 
     # Get approximate pixels surface value of the pixels for the aperture
     if aperture_surface is None or aperture_surface.shape != (box_dimx, box_dimy):
-        aperture_surface = orb.cutils.surface_value(
+        aperture_surface = surface_value(
             box_dimx, box_dimy,
             x_guess, y_guess,
             0., aper_rmax, SUR_VAL_COEFF)
@@ -832,7 +1061,7 @@ def aperture_photometry(star_box, fwhm_guess, background_guess=None,
         not_enough = True
         while not_enough:
             if annulus_surface is None or annulus_surface.shape != (box_dimx, box_dimy):
-                annulus_surface = np.copy(orb.cutils.surface_value(
+                annulus_surface = np.copy(surface_value(
                     box_dimx, box_dimy,
                     x_guess, y_guess,
                     ann_rmin, ann_rmax,
@@ -899,28 +1128,16 @@ def multi_aperture_photometry(frame, pos_list, fwhm_guess_pix,
     :param aper_coeff: (Optional) Aperture coefficient used for
       photometry (default 3.).
 
-    :param detect_fwhm: (Optional) If True FWHM is automatically
-      computed from a fit on the sources. Sources must be stars or
-      bright point sources. If most of the sources are stars this
-      might work well enough (default False).
+    :param detect_fwhm: (Optional) Not implemented, must be False.
 
     :param silent: (Optional) Silent function if True (default False).
     """
     PHOT_BOXSZ_COEFF = 17
     pos_list = np.array(pos_list)
     if detect_fwhm:
-        res = detect_fwhm_in_frame(
-            frame, pos_list, fwhm_guess_pix)
-        if res[0] is not None:
-            fwhm_guess_pix, fwhm_err = res
-        else:
-            fwhm_err = np.nan
-        if not silent:
-            logging.info('Detected FWHM: {} [+/- {}] pixels'.format(
-                np.nanmedian(fwhm_guess_pix), np.nanmedian(fwhm_err)))
-    else:
-        fwhm_err = np.empty(pos_list.shape[0], dtype=float)
-        fwhm_err.fill(np.nan)
+        raise NotImplementedError('the FWHM must be given')
+
+    fwhm_err = np.full(pos_list.shape[0], np.nan, dtype=float)
 
     if np.size(fwhm_guess_pix) <= 1:
         temp_arr = np.empty(pos_list.shape[0], dtype=float)
@@ -1265,6 +1482,273 @@ def get_profile(profile_name):
     else:
         raise ValueError("Bad profile name (%s) ! Profile name must be 'gaussian' or 'moffat'"%str(profile_name))
     
+def multi_fit_stars(frame, pos, box_size, height_guess=np.nan,
+                    fwhm_guess=np.nan, cov_height=False, cov_pos=True,
+                    cov_fwhm=True, fix_height=False, fix_pos=False,
+                    fix_fwhm=False, fit_tol=1e-3, ron=np.nan, dcl=np.nan,
+                    enable_zoom=False, enable_rotation=False,
+                    estimate_local_noise=True, saturation=0, sip=None):
+    """Fit multiple stars at the same time.
+
+    Useful if the relative positions of the stars are well known. In
+    this case the pattern of position can be shifted, zoomed and
+    rotated in order to be adjusted to the stars in the frame.
+
+    Other covarying parameters can be the height and the FWHM.
+
+    :param frame: Frame
+
+    :param pos: array of stars positions of shape [[x1, y1], [x2, y2] ...]
+
+    :param box_size: Size of the box around a single star
+
+    :param height_guess: (Optional) Initial guess on the height
+      parameter (default NaN).
+
+    :param fwhm_guess: (Optional) Initial guess on the FWHM parameter
+      must a numpy.ndarray.
+
+    :param cov_height: (Optional) If True, height is considered to be
+      the same for all the stars. It is then a covarying parameter
+      (default False).
+
+    :param cov_pos: (Optional) If True, shift along x and y is
+      considered as the same for all the stars. dx and dy are thus 2
+      covarying parameters (default True).
+
+    :param cov_fwhm: (Optional) If True, FWHM is considered to be the
+      same for all the stars. It is then a covarying parameter
+      (default True).
+
+    :param fix_height: (Optional) If True, height is fixed to its
+      guess (default False).
+
+    :param fix_pos: (Optional) If True, x and y are fixed to the position
+      guess given by pos (default False).
+
+    :param fix_fwhm: (Optional) If True, FWHM is fixed to its guess
+      (default False).
+
+    :param fit_tol: (Optional) Tolerance on the fit (default 1e-3).
+
+    :param ron: (Optional) Readout noise. If given and if
+      estimate_local_noise is set to False the readout noise is fixed
+      to the given value. If not given the ron is guessed from the
+      background around the stars (default NaN).
+
+    :param dcl: (Optional) Dark current level. If given and if
+      estimate_local_noise is set to False the dark current level is
+      fixed to the given value. If not given the dark current level is
+      fixed to 0. (default NaN)
+
+    :param enable_zoom: (Optional) If True the position pattern can be
+      zoomed (default False).
+
+    :param enable_rotation: (Optional) If True the position pattern
+      can be rotated (default False).
+
+    :param estimate_local_noise: (Optional) If True, the level of
+      noise is computed from the background pixels around the
+      stars. ron and dcl parameters are thus not used (default True).
+
+    :param saturation: (Optional) If not 0, all pixels above the
+      saturation level are removed from the fit (default 0).
+
+    :param sip: (Optional) A pywcs.WCS instance containing SIP
+      distorsion correction (default None).
+
+    :return: A dict containing the fitted parameters (key
+      'stars-params', an array of shape (star_nb, 5): height, amplitude,
+      x, y, FWHM), their uncertainties ('stars-params-err'), the chi
+      square and the covarying parameters or an empty list if the fit
+      failed.
+    """
+    FWHM_SKY_COEFF = 1.5
+    SUB_DIV = 10
+    PARAMS_NB = 5 # height, amplitude, x, y, fwhm
+    COV_PARAMS_NB = 7 # height, dx, dy, fwhm, zoom x, zoom y, rotation
+
+    frame = np.array(frame, dtype=float) # copied, it may be modified
+    pos = np.asarray(pos, dtype=float)
+    dimx, dimy = frame.shape
+
+    # stars out of the frame are not fitted
+    fitted_stars = np.nonzero((pos[:,0] > 0.) & (pos[:,0] < dimx)
+                              & (pos[:,1] > 0.) & (pos[:,1] < dimy))[0]
+    star_nb = fitted_stars.size
+
+    if star_nb == 0 or np.all(np.isnan(frame)):
+        return []
+
+    # avoid negative values by adding a height level to the frame
+    added_height = max(0., -np.nanmin(frame))
+    frame += added_height
+
+    # box size must be odd
+    box_size = int(box_size)
+    if box_size % 2 == 0: box_size += 1
+
+    saturation = float(saturation)
+    height_guess = float(height_guess)
+
+    fwhm_guess = np.array(fwhm_guess, dtype=float)
+    fwhm_guess[np.isnan(fwhm_guess)] = box_size / 3.
+
+    # initial parameters
+    stars_p = np.zeros((star_nb, PARAMS_NB), dtype=float)
+    stars_p[:,4] = fwhm_guess
+    stars_p[:,2:4] = pos[fitted_stars]
+
+    # precise determination of the initial shift from the marginal
+    # distribution of the psf [e.g. Howell 2006]
+    boxes = _get_stars_residuals(frame, stars_p, box_size, saturation)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        boxes /= np.nanmax(boxes, axis=(1,2), keepdims=True)
+
+    def guess_shift(marginal):
+        marginal = np.abs(marginal)
+        marginal = marginal - np.min(marginal)
+        shift_arg = np.argmax(marginal) - box_size / 2.
+        channels = np.arange(box_size, dtype=float)
+        marginal *= orb.utils.spectrum.gaussian1d(
+            channels, 0., 1., box_size / 2. - 0.5, box_size / 2.)
+        ok = marginal > 0.
+        if not np.any(ok): return shift_arg
+        shift = (np.sum(marginal[ok] * channels[ok]) / np.sum(marginal[ok])
+                 - box_size / 2.)
+        # far from the center the arg-based guess is generally better
+        if np.isnan(shift) or abs(shift) > box_size / 4.:
+            return shift_arg
+        return shift
+
+    dx_guess = guess_shift(
+        np.nansum(np.swapaxes(boxes, 0, 1).reshape((box_size, -1)), axis=1))
+    dy_guess = guess_shift(
+        np.nansum(boxes.reshape((-1, box_size)), axis=0))
+
+    # the covarying fwhm starts at 1 for a quadratic sum
+    cov_p = np.array([0., 0., 0., 1., 1., 1., 0.])
+    if cov_pos:
+        cov_p[1:3] = dx_guess, dy_guess
+    else:
+        stars_p[:,2] += dx_guess
+        stars_p[:,3] += dy_guess
+
+    # background and amplitude guess
+    frame_mask = np.zeros(frame.shape, dtype=bool)
+    for istar in range(star_nb):
+        ix = stars_p[istar,2] + cov_p[1]
+        iy = stars_p[istar,3] + cov_p[2]
+        x_min, x_max, y_min, y_max = orb.utils.image.get_box_coords(
+            ix, iy, box_size, 0, dimx, 0, dimy)
+        frame_mask[x_min:x_max, y_min:y_max] = True
+        box = frame[x_min:x_max, y_min:y_max]
+
+        # the 3 most intense pixels are skipped to determine the max
+        # in the box to avoid errors due to a cosmic ray.
+        amp_guess = np.nanmax(np.sort(box, axis=None)[:-3])
+        if np.isnan(amp_guess): amp_guess = 1.
+
+        # the background is guessed from the 'sky pixels'
+        sky_pixels = box * surface_value(
+            box.shape[0], box.shape[1], ix - x_min, iy - y_min,
+            FWHM_SKY_COEFF * np.nanmedian(fwhm_guess), max(box.shape), SUB_DIV)
+        sky_pixels = np.sort(sky_pixels[np.nonzero(sky_pixels)])[1:-1]
+        background = np.nanmedian(sky_pixels)
+        if np.isnan(background): background = 0.
+        if not np.isnan(height_guess): background = height_guess
+
+        stars_p[istar,0] = background
+        stars_p[istar,1] = amp_guess - background
+
+    if np.isnan(stars_p).any(): return []
+
+    # all the parameters are put in one vector: first the stars
+    # parameters, then the covarying parameters. The mask gives the free
+    # ones.
+    all_p = np.concatenate((stars_p.T.flatten(), cov_p))
+    stars_free = np.ones(PARAMS_NB, dtype=bool)
+    cov_free = np.zeros(COV_PARAMS_NB, dtype=bool)
+    for is_cov, is_fixed, stars_index, cov_index in (
+        (cov_height, fix_height, slice(0, 1), slice(0, 1)),
+        (cov_pos, fix_pos, slice(2, 4), slice(1, 3)),
+        (cov_fwhm, fix_fwhm, slice(4, 5), slice(3, 4))):
+        stars_free[stars_index] = not is_cov and not is_fixed
+        cov_free[cov_index] = is_cov and not is_fixed
+    cov_free[4:6] = enable_zoom
+    cov_free[6] = enable_rotation
+    free = np.concatenate((np.repeat(stars_free, star_nb), cov_free))
+
+    def get_stars_params(free_p):
+        all_p[free] = free_p
+        params = _get_stars_params(all_p, star_nb, dimx / 2., dimy / 2.)
+        if sip is not None:
+            params[:,2:4] = orb.utils.image.sip_im2pix(params[:,2:4], sip)
+        return params
+
+    def diff(free_p):
+        res = _get_stars_residuals(
+            frame, get_stars_params(free_p), box_size, saturation)
+        return res[~np.isnan(res)]
+
+    ### FIT ###
+    try:
+        fit = optimize.leastsq(diff, all_p[free], maxfev=500,
+                               full_output=True, xtol=fit_tol)
+    except Exception as e:
+        logging.warning('Exception raised during the fit of the stars: {}'.format(e))
+        return []
+
+    if fit[-1] > 4: # fit failed
+        return []
+
+    ### FIT RESULTS ###
+    free_p, cov_matrix, infodict = fit[:3]
+    stars_p = get_stars_params(free_p)
+    stars_p[:,0] -= added_height
+    cov_p = all_p[-COV_PARAMS_NB:]
+
+    chisq = np.sum(infodict['fvec']**2)
+    red_chisq = chisq / (np.sum(frame_mask) - np.size(free_p))
+
+    stars_err = np.full_like(stars_p, np.nan)
+    if cov_matrix is not None:
+        all_err = np.zeros_like(all_p)
+        all_err[free] = np.sqrt(np.abs(np.diag(cov_matrix * red_chisq)))
+        stars_err = all_err[:-COV_PARAMS_NB].reshape((PARAMS_NB, star_nb)).T
+        cov_err = all_err[-COV_PARAMS_NB:]
+
+        # errors on the transformed positions
+        stars_xy = all_p[2 * star_nb: 4 * star_nb].reshape((2, star_nb))
+        for istar in range(star_nb):
+            stars_err[istar,2:4] = orb.utils.image.transform_A_to_B(
+                stars_xy[0,istar], stars_xy[1,istar], -cov_p[1], -cov_p[2],
+                cov_p[6], 0., 0., dimx / 2., dimy / 2., cov_p[4], cov_p[5],
+                x1_err=stars_err[istar,2], y1_err=stars_err[istar,3],
+                dx_err=cov_err[1], dy_err=cov_err[2],
+                zx_err=cov_err[4], zy_err=cov_err[5],
+                dr_err=cov_err[6], return_err=True)[2:]
+
+        stars_err[:,0] += cov_err[0]
+        stars_err[:,4] += cov_err[3]
+
+    # put nan in place of filtered stars
+    def with_filtered_stars(params):
+        all_params = np.full((pos.shape[0], PARAMS_NB), np.nan)
+        all_params[fitted_stars] = params
+        return all_params
+
+    return {'reduced-chi-square': red_chisq,
+            'chi-square': chisq,
+            'cov_angle': cov_p[6],
+            'cov_zx': cov_p[4],
+            'cov_zy': cov_p[5],
+            'cov_dx': cov_p[1],
+            'cov_dy': cov_p[2],
+            'stars-params-err': with_filtered_stars(stars_err),
+            'stars-params': with_filtered_stars(stars_p)}
+
 def fit_stars_in_frame(frame, star_list, box_size,
                        profile_name='gaussian', scale=None,
                        fwhm_pix=None, beta=3.5, fit_tol=1e-2,
@@ -1424,7 +1908,7 @@ def fit_stars_in_frame(frame, star_list, box_size,
       create it.
 
     .. seealso:: :meth:`utils.astrometry.fit_star` and
-      :meth:`orb.cutils.multi_fit_stars`
+      :meth:`multi_fit_stars`
 
     """
     BOX_COEFF = 7. # Coefficient to redefine the box size if the
@@ -1484,7 +1968,7 @@ def fit_stars_in_frame(frame, star_list, box_size,
         if multi_fit:
             if saturation is None: saturation = 0
             
-            fit_params = orb.cutils.multi_fit_stars(
+            fit_params = multi_fit_stars(
                 np.array(fit_frame, dtype=float), np.array(star_list), box_size,
                 height_guess=np.array(background, dtype=float),
                 fwhm_guess=np.atleast_1d(fwhm_pix),
@@ -1973,213 +2457,6 @@ def fit_wcs_from_points(
     return wcs
 
 
-# def fit_sip(scale, star_list1, star_list2, params=None, init_sip=None,
-#             err=None, sip_order=4, crpix=None, crval=None, plot=False):
-#     """FIT the distortion correction polynomial to match two lists
-#     of stars (the list of stars 2 is distorded to match the list
-#     of stars 1).
-
-#     :param scale: Plate scale of the image in arcseconds (can be a
-#       tuple (scalex, scaley) or a single float)
-
-#     :param star_list1: list of stars 1
-
-#     :param star_list2: list of stars 2
-
-#     :param params: (Optional) Transformation parameter to go from
-#       the list of stars 1 to the list of stars 2. Must be a tuple
-#       [dx, dy, dr, da, db, rcx, rcy, zoom_factor] (default None).
-
-#     :param init_sip: (Optional) Initial SIP (an astropy.wcs.WCS object,
-#       default None)
-
-#     :param err: (Optional) error on the star positions of the star
-#       list 2 (default None).
-
-#     :param sip_order: (Optional) SIP order (default 3).
-
-#     :param crpix: (Optional) If an initial wcs is not given (init_sip
-#       set to None) this header value must be given.
-
-#     :param crval: (Optional) If an initial wcs is not given (init_sip
-#       set to None) this header value must be given.
-
-#     """
-#     def triangular_number(n):
-#         return n * (n+1) // 2
-    
-#     def mat2list(mat):
-#         matflat = list()
-#         for i in range(mat.shape[0]):
-#             for j in range(mat.shape[1]):
-#                 if i+j < mat.shape[0]:
-#                     matflat.append(mat[i,j])
-#         return list(matflat)
-
-#     def list2mat(matflat, order=None):
-#         if order is None:
-#             size = None
-#             for isize in range(2,10):
-#                 # triangular number
-#                 if triangular_number(isize) == len(matflat):
-#                     size = isize
-#                     break
-#         else:
-#             size = order + 1
-#         if size is None: raise StandardError('badly formatted matflat')
-        
-#         mat = np.zeros((size, size), dtype=float)
-#         k = 0
-#         for i in range(mat.shape[0]):
-#             for j in range(mat.shape[1]):
-#                 if i+j < mat.shape[0]:
-#                     mat[i,j] = matflat[k]
-#                     k += 1
-#         return mat
-
-#     def p2sip(p, sip, direct):
-#         if direct:
-#             sip.sip.a[:] = list2mat(p[:(sip.sip.a_order + 1)**2], sip.sip.a_order)
-#             p = p[triangular_number(sip.sip.a_order + 1):]
-#             sip.sip.b[:] = list2mat(p[:(sip.sip.b_order + 1)**2], sip.sip.b_order)
-#         else:
-#             sip.sip.ap[:] = list2mat(p[:(sip.sip.a_order + 1)**2], sip.sip.a_order)
-#             p = p[triangular_number(sip.sip.a_order + 1):]
-#             sip.sip.bp[:] = list2mat(p[:(sip.sip.b_order + 1)**2], sip.sip.b_order)
-#         return sip
-
-#     def sip2p(sip, direct):
-#         p = list()
-#         if direct:
-#             p += mat2list(sip.sip.a)
-#             p += mat2list(sip.sip.b)
-#         else:
-#             p += mat2list(sip.sip.ap)
-#             p += mat2list(sip.sip.bp)
-#         return p
-
-#     def diff(p, star_list2, star_list_deg1, 
-#              params, sip, err, direct):
-#         sip = p2sip(p, sip, direct)
-#         try:
-#             if direct:
-#                 star_list_1t = sip.all_world2pix(star_list_deg1, 0)
-            
-#                 ## star_list_1t = transform_star_position_A_to_B(
-#                 ##     star_list1, params[:5],
-#                 ##     (params[5], params[6]),
-#                 ##     (params[7], params[8]),
-#                 ##     sip_A=None, sip_B=None)
-
-#                 dx = (star_list2 - star_list_1t)[:,0]
-#                 dy = (star_list2 - star_list_1t)[:,1]
-
-#             else:
-#                 star_list_2t = sip.all_pix2world(star_list2, 0)
-#                 star_list_2t = sip.all_world2pix(star_list_2t, 0)
-                            
-#                 dx = (star_list_2t - star_list2)[:,0]
-#                 dy = (star_list_2t - star_list2)[:,1]
-
-#             result = np.array(list(dx/err) + list(dy/err))
-#             if not np.all(np.isnan(result)):
-#                 return np.sqrt(np.nanmean(result**2.))
-#             else: return 1e9
-#         except Exception as e:
-#             #logging.debug(str(e))
-#             pass
-#             return 1e9
-
-#     def add_sip(wcs):
-#         wcs.wcs.ctype = ["RA---TAN-SIP", "DEC--TAN-SIP"]
-#         wcs.sip = pywcs.wcs.Sip(np.zeros((sip_order + 1, sip_order + 1)),
-#                                 np.zeros((sip_order + 1, sip_order + 1)),
-#                                 np.zeros((sip_order + 1, sip_order + 1)),
-#                                 np.zeros((sip_order + 1, sip_order + 1)),
-#                                 wcs.wcs.crpix)
-#         return wcs
-
-
-#     if params is not None:
-#         raise Exception('Not implemented')
-
-#     if isinstance(scale, float):
-#         scale = (scale, scale)
-#     elif len(scale) != 2:
-#         raise TypeError('scale must a float or a tuple (scalex, scaley)')
-        
-#     # initialize WCS and SIP if not given
-#     if init_sip is None:
-#         if crpix is None or crval is None:
-#             raise Exception('If an initial wcs is not given (init_sip set to None) CRPIX and CRVAL must be given.')
-        
-#         init_sip = create_wcs(crpix[0], crpix[1],
-#                               scale[0] / 3600., scale[1] / 3600.,
-#                               crval[0], crval[1], 0.)
-#     else: # WCS copy to avoid modifing the original WCS
-#         init_sipt = pywcs.WCS(init_sip.to_header(relax=True))
-#         init_sipt.sip = copy.copy(init_sip.sip)
-#         init_sip = init_sipt
-
-#     if init_sip.sip is not None:
-#         if len(sip2p(init_sip, True)) != len(sip2p(add_sip(init_sip), True)):
-#             logging.debug('initial sip order is different from the fitted sip order. initial sip cannot be used.')
-#             init_sip.sip = None
-
-#     if init_sip.sip is None:
-#         init_sip = add_sip(init_sip)
-
-#     # computation of a reference ra/dec list of stars from the
-#     # reference list of pixels (star_list1)
-#     star_list_deg1 = init_sip.all_pix2world(star_list1, 0)
-
-#     if err is None:
-#         err = np.ones(star_list1.shape[0], dtype=float)
-#     elif np.all(np.isnan(err)):
-#         err = np.ones(star_list1.shape[0], dtype=float)
-
-#     err /= np.nanmean(err)
-
-#     guess = np.array(sip2p(init_sip, True))
-#     logging.debug('initial guess: {} (average error: {})'.format(
-#         guess, diff(guess, star_list2, star_list_deg1, params,
-#                     init_sip, err, True)))
-    
-#     # look for direct transformation parameters (A, B matrices)
-#     logging.debug('gradient optimization started')
-
-#     fit = optimize.fmin(diff, guess,
-#                         args=(star_list2, star_list_deg1, params,
-#                               init_sip, err, True),
-#                         full_output=True, xtol=1e-6, disp=False)
-
-#     if fit[-1] <= 4:
-#         logging.info('Optimized average radius for direct transformation (in pixel) {}'.format(fit[1]))
-#         init_sip = p2sip(fit[0], init_sip, True)
-
-#     else:
-#         raise Exception('SIP direct transformation fit failed')
-
-#     # look for reverse transformation parameters (AP, BP matrices)
-#     logging.debug('reverse transformation optimization started')
-    
-#     fit = optimize.fmin(diff, -fit[0],
-#                         args=(star_list2, star_list_deg1, params,
-#                               init_sip, err, False),
-#                         full_output=True, xtol=1e-6, disp=False)
-
-#     if fit[-1] <= 4:
-#         logging.info('Optimized average radius for reverse transformation (in pixel) {}'.format(fit[1]))
-#         new_wcs = p2sip(fit[0], init_sip, False)
-#         new_wcs.wcs.cd = np.dot(np.diag(new_wcs.wcs.get_cdelt()),
-#                                 new_wcs.wcs.get_pc())
-            
-#         return new_wcs
-
-#     else:
-#         raise Exception('SIP reverse transformation fit failed')
-    
-
 def histogram_registration(star_list1, star_list2, dimx, dimy, xy_bins):
     """Fast histogram registration of an image based on the comparison
     of two star lists: one created from the real star position in the
@@ -2212,8 +2489,7 @@ def histogram_registration(star_list1, star_list2, dimx, dimy, xy_bins):
     max_dx = hist_bins[max_index[0]] - dimx / 2.
     max_dy = hist_bins[max_index[1]] - dimx / 2.
 
-    return max_corr, max_dx, max_dy    
-
+    return max_corr, max_dx, max_dy
 
 def get_cd(wcs):
     """Return CD matrix from a header with PC matrix.
@@ -2456,7 +2732,7 @@ def brute_force_guess(image, star_list, x_range, y_range, r_range,
                     star_list2.append(istar)
             star_list2 = np.array(star_list2)
 
-            total_flux = orb.cutils.brute_photometry(
+            total_flux = orb.utils.astrometry.brute_photometry(
                 image, star_list2, kernel, box_size) / float(len(star_list2))
             
             result[ik, 0] = total_flux
@@ -2498,7 +2774,7 @@ def brute_force_guess(image, star_list, x_range, y_range, r_range,
 
     box_size = int(box_size)
     if not box_size&1: box_size += 1 # box_size must be odd
-    kernel = orb.cutils.gaussian_array2d(0., 1., box_size /2. - 0.5,
+    kernel = gaussian_array2d(0., 1., box_size /2. - 0.5,
                                          box_size /2. - 0.5, box_size / 3.,
                                          box_size, box_size)
     kernel /= np.nansum(kernel)
@@ -2543,7 +2819,6 @@ def brute_force_guess(image, star_list, x_range, y_range, r_range,
         modules=("import logging",
                  "import numpy as np",
                  "import astropy.wcs as pywcs",
-                 "import orb.cutils",
                  "import warnings",
                  "import orb.utils.astrometry",
                  "import astropy.io.fits as pyfits")))

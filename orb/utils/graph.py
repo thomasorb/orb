@@ -413,14 +413,6 @@ def plot_spectrum(
 
             axz.set_title(title, fontsize=14)
 
-            # Cosmetics
-            #axz.tick_params(labelsize=8)
-            #axz.grid(alpha=0.2)
-
-            #if i < len(lines_sorted) - 1:
-            #    axz.set_xticklabels([])
-            #else:
-            #axz.set_xlabel(ax_main.get_xlabel())
 
 
 def plot_interferogram(

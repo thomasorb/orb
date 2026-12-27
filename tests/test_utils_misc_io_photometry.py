@@ -202,6 +202,20 @@ def test_parallel_helpers():
         upar.close_pp_server(job_server, silent=True)
 
 
+def test_parallel_closures():
+    """Nested functions can be submitted, and workers can be used again."""
+    offset = 10
+    def add(x):
+        return x + offset
+    for _ in range(2):
+        job_server, _ncpus = upar.init_pp_server(ncpus=2, silent=True)
+        try:
+            jobs = [job_server.submit(add, args=(i,)) for i in range(3)]
+            assert [job() for job in jobs] == [10, 11, 12]
+        finally:
+            upar.close_pp_server(job_server, silent=True)
+
+
 # ---------------------------------------------------------------- photometry
 def test_magnitudes(ref):
     lam = np.array([4000., 5500., 6563., 8000.])

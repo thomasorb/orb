@@ -26,9 +26,99 @@ from scipy import interpolate, special, fftpack
 import gvar
 
 import orb.constants
-import orb.cutils
 import orb.cgvar
 
+def get_cm1_axis_step(n, step, corr=1.):
+    """Return step size of a regular wavenumber axis in cm-1.
+
+    :param n: Number of steps on the axis
+
+    :param step: Step size in nm
+
+    :param corr: (Optional) Coefficient of correction (default 1.)
+    """
+    return corr / (2. * int(n) * step) * 1e7
+
+def get_cm1_axis_min(n, step, order, corr=1.):
+    """Return min wavenumber of a regular wavenumber axis in cm-1.
+
+    :param n: Number of steps on the axis
+
+    :param step: Step size in nm
+
+    :param order: Folding order
+
+    :param corr: (Optional) Coefficient of correction (default 1.)
+    """
+    # last sample of the axis is removed because this sample is also
+    # removed in orb.utils.fft.transform_interferogram (after fft
+    # spectrum is cropped to step_nb/2 instead of step_nb/2 + 1)
+    order = int(order)
+    cm1_min = order / (2. * step) * corr * 1e7
+    if order & 1:
+        cm1_min += get_cm1_axis_step(n, step, corr=corr)
+    return cm1_min
+
+def get_cm1_axis_max(n, step, order, corr=1.):
+    """Return max wavenumber of a regular wavenumber axis in cm-1.
+
+    :param n: Number of steps on the axis
+
+    :param step: Step size in nm
+
+    :param order: Folding order
+
+    :param corr: (Optional) Coefficient of correction (default 1.)
+    """
+    # see get_cm1_axis_min
+    order = int(order)
+    cm1_max = (order + 1.) / (2. * step) * corr * 1e7
+    if not order & 1:
+        cm1_max -= get_cm1_axis_step(n, step, corr=corr)
+    return cm1_max
+
+def get_nm_axis_min(n, step, order, corr=1.):
+    """Return min wavelength of regular wavelength axis in nm.
+
+    :param n: Number of steps on the axis
+
+    :param step: Step size in nm
+
+    :param order: Folding order (cannot be 0)
+
+    :param corr: (Optional) Coefficient of correction (default 1.)
+    """
+    if order == 0: raise ValueError('Order cannot be 0 for a nm axis (minimum wavelength is infinite), use a cm-1 axis instead')
+    return 1. / get_cm1_axis_max(n, step, order, corr=corr) * 1e7
+
+def get_nm_axis_max(n, step, order, corr=1.):
+    """Return max wavelength of regular wavelength axis in nm.
+
+    :param n: Number of steps on the axis
+
+    :param step: Step size in nm
+
+    :param order: Folding order (cannot be 0)
+
+    :param corr: (Optional) Coefficient of correction (default 1.)
+    """
+    if order == 0: raise ValueError('Order cannot be 0 for a nm axis (minimum wavelength is infinite), use a cm-1 axis instead')
+    return 1. / get_cm1_axis_min(n, step, order, corr=corr) * 1e7
+
+def get_nm_axis_step(n, step, order, corr=1.):
+    """Return step size of a regular wavelength axis in nm.
+
+    :param n: Number of steps on the axis
+
+    :param step: Step size in nm
+
+    :param order: Folding order (cannot be 0)
+
+    :param corr: (Optional) Coefficient of correction (default 1.)
+    """
+    order = int(order)
+    if not order > 0: raise ValueError('Order cannot be 0 for a nm axis (stepsize is infinite), use a cm-1 axis instead')
+    return 2. * step / (order * (order + 1) * corr) / int(n)
 
 def create_nm_axis(n, step, order, corr=1.):
     """Create a regular wavelength axis in nm.
@@ -42,10 +132,10 @@ def create_nm_axis(n, step, order, corr=1.):
     :param corr: (Optional) Coefficient of correction (default 1.)
     """
     
-    nm_min = orb.cutils.get_nm_axis_min(int(n), float(step),
+    nm_min = get_nm_axis_min(int(n), float(step),
                                         int(order), corr=float(corr))
     if (order > 0): 
-        nm_max = orb.cutils.get_nm_axis_max(int(n), float(step),
+        nm_max = get_nm_axis_max(int(n), float(step),
                                             int(order), corr=float(corr))
         return np.linspace(nm_min, nm_max, n, dtype=np.longdouble)
     else:
@@ -62,9 +152,9 @@ def create_cm1_axis(n, step, order, corr=1.):
     
     :param corr: (Optional) Coefficient of correction (default 1.)
     """
-    cm1_min = orb.cutils.get_cm1_axis_min(int(n), float(step),
+    cm1_min = get_cm1_axis_min(int(n), float(step),
                                           int(order), corr=float(corr))
-    cm1_max = orb.cutils.get_cm1_axis_max(int(n), float(step),
+    cm1_max = get_cm1_axis_max(int(n), float(step),
                                           int(order), corr=float(corr))
     return np.linspace(cm1_min, cm1_max, n, dtype=np.longdouble) 
     
@@ -701,15 +791,6 @@ def sinc1d_flux(a, fwhm):
     width = fwhm / orb.constants.FWHM_SINC_COEFF
     return a * gvar.fabs(width)
 
-def sinc21d_flux(a,fwhm):
-    """Compute flux of a 1D sinc2.
-    THIS IS BOGUS WITH CURRENT DEFINITION OF SINC2 MODEL
-    :param a: Amplitude
-    :param fwhm: FWHM
-    """
-    width = fwhm / orb.constants.FWHM_SINC_COEFF
-    return a * od.abs(fwhm)
-    
 def sincgauss1d_flux(a, fwhm, sigma):
     """Compute flux of a 1D sinc convoluted with a Gaussian of
     parameter sigma.
@@ -800,11 +881,11 @@ def phase_shift_cm1_axis(step_nb, step, order, nm_laser_obs, nm_laser):
     :param nm_laser: Calibration laser wavelength (in nm)
     """
     corr = nm_laser_obs / nm_laser
-    cm1_min_corr = orb.cutils.get_cm1_axis_min(int(step_nb), float(step),
+    cm1_min_corr = get_cm1_axis_min(int(step_nb), float(step),
                                                int(order), corr=float(corr))
-    cm1_min_base = orb.cutils.get_cm1_axis_min(int(step_nb), float(step),
+    cm1_min_base = get_cm1_axis_min(int(step_nb), float(step),
                                                int(order))
-    cm1_axis_step =  orb.cutils.get_cm1_axis_step(int(step_nb),
+    cm1_axis_step =  get_cm1_axis_step(int(step_nb),
                                                   float(step),
                                                   corr=float(corr))
     delta_cm1 = cm1_min_corr - cm1_min_base
@@ -838,80 +919,6 @@ def amp_ratio_from_flux_ratio(line0_cm1, line1_cm1, flux_ratio):
 
     """
     return line0_cm1**2 / line1_cm1**2 * flux_ratio
-
-def detect_velocity(spec, axis_cm1, lines_cm1, ncomps=1, vrange=1000):
-    """Detect velocity of different components in a spectrum.
-
-    :param ncomps: maximum velocity components
-    """
-
-    FWHM = 2
-    THRESHOLD = 2
-    FINE_FACTOR = 3
-    
-    if spec.size != axis_cm1.size:
-        raise TypeError('spec and axis must have same size')
-
-    spec = np.copy(spec.real)
-    spec /= np.nanstd(spec[spec < np.nanpercentile(spec, 90)])
-    lines_cm1 = np.array(lines_cm1)
-    
-    axis_cm1_diff = np.diff(axis_cm1)
-    if not np.all(np.isclose(axis_cm1_diff - axis_cm1_diff[0], 0)):
-        raise TypeError('axis must be equally sampled')
-
-    lines_pix = fast_w2pix(lines_cm1, axis_cm1[0], axis_cm1_diff[0])
-
-    channel_step_cm1 = axis_cm1_diff[0]
-    channel_step_kms = np.abs(
-        compute_radial_velocity(np.mean(lines_cm1) + channel_step_cm1,
-                                np.mean(lines_cm1), wavenumber=True))
-    #pix_range = vrange/channel_step_kms
-    #kernel_hr = np.linspace(-pix_range, vrange/channel_step_kms, )
-    x_hr = np.linspace(0, axis_cm1.size - 1, axis_cm1.size * 10)
-
-    kernel_hr = np.zeros_like(x_hr)
-    total_flux = 0
-    for iline in lines_pix:
-        kernel_hr += gaussian1d(x_hr, 0, 1, iline, FWHM)
-        total_flux += gaussian1d_flux(1, FWHM)
-    kernel_hr /= total_flux
-    kernel_hr_f = interpolate.interp1d(x_hr, kernel_hr, bounds_error=False)
-
-    vels = np.linspace(-vrange, vrange, 2*vrange/channel_step_kms)
-    x = np.arange(spec.size)
-
-    large_conv = list()
-    for ivel in vels:
-        iker = kernel_hr_f(x + ivel / channel_step_kms)
-        large_conv.append(np.nansum(iker * spec))
-    large_conv = np.array(large_conv)
-
-    comps = list()
-    
-    while True:
-        _argmax = np.nanargmax(large_conv)
-        _max = large_conv[_argmax]
-        if _max < THRESHOLD:
-            break
-        if len(comps) >= ncomps:
-            break
-        comps.append(vels[_argmax])
-        large_conv -= gaussian1d(np.arange(large_conv.size), 0, _max, _argmax, FWHM)
-
-    vels = np.linspace(-FINE_FACTOR * channel_step_kms,
-                       FINE_FACTOR * channel_step_kms, 4*FINE_FACTOR)
-
-    fine_comps = list()
-    for icomp in comps:
-        fine_conv = list()
-        for ivel in vels:
-            iker = kernel_hr_f(x + (ivel + icomp)/channel_step_kms)
-            fine_conv.append(np.nansum(iker * spec))
-        fine_comps.append((vels + icomp)[np.nanargmax(fine_conv)])
-
-    return fine_comps
-
 
 def project(data, old_axis, new_axis, quality):
     """Project complex data on a new axis. 
@@ -955,9 +962,9 @@ def project(data, old_axis, new_axis, quality):
         zp_axis = (np.arange(zp_spec.size)
                    * (old_axis[1] - old_axis[0]) * ax_ratio
                    + old_axis[0])
-        f = interpolate.interp1d(zp_axis,
-                                       zp_spec,
-                                       bounds_error=False)
+        # (an axis is always naturally ordered)
+        f = interpolate.interp1d(zp_axis, zp_spec, bounds_error=False,
+                                 assume_sorted=True)
 
     else:
         f = interpolate.interp1d(old_axis.astype(np.longdouble),
