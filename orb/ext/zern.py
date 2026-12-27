@@ -12,6 +12,7 @@ Construct and analyze Zernike basis functions
 """
 
 import numpy as np
+import warnings
 from scipy.special import factorial as fac
 from functools import reduce
 
@@ -134,31 +135,6 @@ def zernikel(j, rho, phi, norm=True):
 # 	grid_rad = (grid[0]**2. + grid[1]**2.)**0.5
 # 	grid_ang = np.arctan2(grid[0], grid[1])
 # 	return zernike(m, n, grid_rad, grid_ang, norm)
-
-def noll_to_zern_broken(j):
-	"""
-	Previous and incorrect Noll-to-Zernike conversion.
-	Stored for reference purposes. Fixed around 1321970330.98158 or Tue Nov 22 13:59:10 2011 UTC. All data generated before this has invalid mapping.
-	@deprecated Incorrect mapping, use noll_to_zern instead
-	"""
-	raise DeprecatedWarning("Incorrect mapping, use noll_to_zern instead")
-	n = 0
-	j1 = j
-	while (j1 > n):
-		n += 1
-		j1 -= n
-	m = -n+2*j1
-	return (n, m)
-
-def fix_noll_map(max):
-	"""
-	Translate old incorrect Noll coordinates to correct values.
-	This function repairs data generated with noll_to_zern_broken().
-	"""
-	return [(jold, jnew)
-		for jold in range(max)
-			for jnew in range(1, max)
-				if (noll_to_zern_broken(jold) == noll_to_zern(jnew))]
 
 def zern_normalisation(nmodes=30):
 	"""
@@ -368,4 +344,3 @@ def calc_zernike(zern_vec, rad, zern_data={}, mask=True):
 
 	# Reconstruct the wavefront by summing modes
 	return reduce(lambda x,y: x+y[1]*zern_basis[y[0]] * gridmask, enumerate(zern_vec), 0)
-

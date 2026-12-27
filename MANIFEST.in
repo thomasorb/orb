@@ -1,5 +1,3 @@
-recursive-include orb/ *.pyx
-
 # data
 recursive-include orb/data *
 
@@ -8,8 +6,4 @@ recursive-include docs/_build/html *
 
 #Misc
 include LICENSE.txt
-include README.rst
-include requirements.txt
-
-recursive-exclude orb/ *.c
-recursive-exclude orb/ *.so
+include README.md

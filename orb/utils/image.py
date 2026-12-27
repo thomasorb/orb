@@ -21,6 +21,8 @@
 ## along with ORB.  If not, see <http://www.gnu.org/licenses/>.
 
 import logging
+import math
+import numba
 import numpy as np
 import scipy
 import warnings
@@ -32,10 +34,154 @@ import orb.utils.vector
 import orb.utils.parallel
 import orb.utils.io
 import orb.utils.fft
-import orb.cutils
 
 import orb.ext.zern
 
+##################################################
+#### COMPILED FUNCTIONS ##########################
+##################################################
+
+@numba.njit(cache=True)
+def _get_box_coords(ix, iy, box_size, x_lim_min, x_lim_max,
+                    y_lim_min, y_lim_max):
+    """Compiled core of :py:meth:`~get_box_coords`"""
+    half_size = box_size // 2
+    x_min = max(ix - half_size, x_lim_min)
+    x_max = min(ix + half_size + 1, x_lim_max)
+    y_min = max(iy - half_size, y_lim_min)
+    y_max = min(iy + half_size + 1, y_lim_max)
+    if x_max - x_min < 1: x_max = x_min + 1
+    if y_max - y_min < 1: y_max = y_min + 1
+    return x_min, x_max, y_min, y_max
+
+@numba.njit(cache=True, error_model="numpy")
+def _transform_A_to_B(x, y, dx, dy, dr, da, db, xrc, yrc, zx, zy):
+    """Compiled core of :py:meth:`~transform_A_to_B` (dr, da and db in
+    radians)"""
+    x = x / math.cos(da) / zx - dx
+    y = y / math.cos(db) / zy - dy
+    return ((x - xrc) * math.cos(-dr) - (y - yrc) * math.sin(-dr) + xrc,
+            (y - yrc) * math.cos(-dr) + (x - xrc) * math.sin(-dr) + yrc)
+
+@numba.njit(cache=True, error_model="numpy")
+def _transform_maps_A_to_B(x_map, y_map, dx, dy, dr, da, db, xrc, yrc,
+                           zx, zy):
+    """Apply :py:meth:`~_transform_A_to_B` on two maps of positions, in
+    place."""
+    for ii in range(x_map.shape[0]):
+        for ij in range(x_map.shape[1]):
+            x_map[ii,ij], y_map[ii,ij] = _transform_A_to_B(
+                x_map[ii,ij], y_map[ii,ij],
+                dx, dy, dr, da, db, xrc, yrc, zx, zy)
+
+@numba.njit(cache=True)
+def _unbin_image(im, nx, ny):
+    """Compiled core of :py:meth:`~unbin_image`"""
+    out = np.full((nx, ny), np.nan)
+    dimx, dimy = im.shape
+    binx = nx // dimx
+    biny = ny // dimy
+    for ii in range(dimx * binx):
+        x = (ii - (binx / 2. - 0.5)) / binx
+        x1 = int(x)
+        if x < 0. or x1 + 1 >= dimx: continue
+        for ij in range(dimy * biny):
+            y = (ij - (biny / 2. - 0.5)) / biny
+            y1 = int(y)
+            if y < 0. or y1 + 1 >= dimy: continue
+            out[ii,ij] = (im[x1, y1] * (x1 + 1 - x) * (y1 + 1 - y)
+                          + im[x1 + 1, y1] * (x - x1) * (y1 + 1 - y)
+                          + im[x1, y1 + 1] * (x1 + 1 - x) * (y - y1)
+                          + im[x1 + 1, y1 + 1] * (x - x1) * (y - y1))
+    return out
+
+@numba.njit(cache=True)
+def _subtract_local_background(frame, box_size, back_size):
+    """Compiled core of :py:meth:`~subtract_local_background`"""
+    dimx, dimy = frame.shape
+    out = np.empty_like(frame)
+    values = np.empty((min(back_size + 1, dimx) * min(back_size + 1, dimy)))
+    for ii in range(dimx):
+        for ij in range(dimy):
+            x_min, x_max, y_min, y_max = _get_box_coords(
+                ii, ij, box_size, 0, dimx, 0, dimy)
+            total = 0.
+            nb = 0
+            for ik in range(x_min, x_max):
+                for il in range(y_min, y_max):
+                    if not np.isnan(frame[ik, il]):
+                        total += frame[ik, il]
+                        nb += 1
+            mean_box = total / nb if nb > 0 else np.nan
+
+            # median of the background pixels around the box
+            xb_min, xb_max, yb_min, yb_max = _get_box_coords(
+                ii, ij, back_size, 0, dimx, 0, dimy)
+            nb = 0
+            for ik in range(xb_min, xb_max):
+                for il in range(yb_min, yb_max):
+                    if (x_min <= ik < x_max) and (y_min <= il < y_max):
+                        continue
+                    if not np.isnan(frame[ik, il]):
+                        values[nb] = frame[ik, il]
+                        nb += 1
+            if nb > 0:
+                median_back = np.partition(values[:nb], nb // 2)[nb // 2]
+            else:
+                median_back = np.nan
+            # single precision is enough
+            out[ii,ij] = np.float32(mean_box) - np.float32(median_back)
+    return out
+
+@numba.njit(cache=True)
+def _get_cosmic_ray_threshold(frame, ix, iy, box_size, detect_coeff):
+    """Return the level above which a pixel is considered as a cosmic
+    ray: median + detect_coeff * std of the box around the pixel.
+
+    :return: threshold, x_min, x_max, y_min, y_max. The threshold is
+      NaN if it cannot be computed (box on the border of the frame or
+      filled with NaNs).
+    """
+    x_min, x_max, y_min, y_max = _get_box_coords(
+        ix, iy, box_size, 0, frame.shape[0], 0, frame.shape[1])
+    threshold = np.nan
+    if x_max - x_min == box_size and y_max - y_min == box_size:
+        # copied as an array of float64
+        box = np.empty(box_size * box_size)
+        ik = 0
+        for ii in range(x_min, x_max):
+            for ij in range(y_min, y_max):
+                box[ik] = frame[ii, ij]
+                ik += 1
+        # note: median and std are NaN if all the values are NaN
+        threshold = np.nanmedian(box) + detect_coeff * np.nanstd(box)
+    return threshold, x_min, x_max, y_min, y_max
+
+@numba.njit(cache=True)
+def _detect_cosmic_rays(frame, workframe, crx, cry, box_size, detect_coeff,
+                        cr_map):
+    """Compiled core of :py:meth:`~detect_cosmic_rays`"""
+    for icr in range(crx.size):
+        threshold = _get_cosmic_ray_threshold(
+            workframe, crx[icr], cry[icr], box_size, detect_coeff)[0]
+        if frame[crx[icr], cry[icr]] > threshold:
+            cr_map[crx[icr], cry[icr]] = 1
+
+@numba.njit(cache=True)
+def _check_cosmic_rays_neighbourhood(frame, workframe, crx, cry, box_size,
+                                     detect_coeff, cr_map):
+    """Compiled core of :py:meth:`~check_cosmic_rays_neighbourhood`"""
+    for icr in range(crx.size):
+        threshold, x_min, x_max, y_min, y_max = _get_cosmic_ray_threshold(
+            workframe, crx[icr], cry[icr], box_size, detect_coeff)
+        for ii in range(x_min, x_max):
+            for ij in range(y_min, y_max):
+                if frame[ii, ij] > threshold:
+                    cr_map[ii, ij] = 1
+
+##################################################
+#### FUNCTIONS ###################################
+##################################################
 
 def correct_cosmic_rays(frame, cr_map):
     """correct cosmic rays in an image
@@ -81,7 +227,7 @@ def correct_cosmic_rays(frame, cr_map):
 
             # definition of the kernel. It must be
             # adjusted to the real box
-            ker = orb.cutils.gaussian_kernel(MEDIAN_DEG)
+            ker = gaussian_kernel(MEDIAN_DEG)
             if (box.shape[0] != MEDIAN_DEG*2+1
                 or box.shape[1] != MEDIAN_DEG*2+1):
                 if ix - med_x_min != MEDIAN_DEG:
@@ -161,7 +307,6 @@ def pp_create_master_frame(frames, combine='average', reject='avsigclip',
               combine, reject, sigma, True, False),
         modules=("import logging",
                  "import numpy as np",
-                 "import orb.cutils as cutils",
                  "import orb.utils.stats",
                  "import warnings")))
             for ijob in range(ncpus)]
@@ -296,7 +441,7 @@ def create_master_frame(frames, combine='average', reject='avsigclip',
     if check:
         frames = check_frames(frames)
     
-    master, reject_count_frame, std_frame = orb.cutils.master_combine(
+    master, reject_count_frame, std_frame = master_combine(
         frames, sigma, NKEEP, combine_mode, reject_mode, return_std_frame=True)
 
     if reject in ['sigclip', 'avsigclip']:
@@ -307,6 +452,111 @@ def create_master_frame(frames, combine='average', reject='avsigclip',
         orb.utils.stats.robust_median(std_frame)))
     
     return master
+
+
+def master_combine(frames, sigma, nkeep, combine_mode, reject_mode,
+                   return_std_frame=False):
+    """
+    Create a master frame from a set a frames.
+
+    This method has been inspired by the **IRAF** function
+    combine.
+
+    :param frames: Frames to be combined.
+
+    :param sigma: Sigma factor for pixel rejection.
+
+    :param nkeep: Minimum number of values to keep before
+      combining operation
+
+    :param combine_mode: 0, mean ; 1, median.
+
+    :param reject_mode: 0, avsigclip ; 1, sigclip ; 2, minmax.
+
+    :param return_std: If True, the std frame is also returned
+      (default False).
+
+    .. note:: Rejection operations:
+
+      * **sigclip**: A Sigma Clipping algorithm is applied for
+        each pixel. Min and max values are rejected to estimate
+        the mean and the standard deviation at each pixel. Then
+        all values over (median + sigma * std) or below (median -
+        sigma * std) are rejected. Those steps are repeated (this
+        time not excluding the extreme values) while no other
+        value is rejected or the minimum number of values to keep
+        is reached. Work best with at least 10 frames.
+
+      * **avsigclip**: Average Sigma Clipping algorithm is the
+        same as Sigma Clipping algorithm but the standard
+        deviation at each pixel is estimated using an averaged
+        value of the std over the lines. This work best than sigma
+        clipping for a small number of frames. This algorithm is a
+        little more time consuming than the others. Works best with
+        at least 5 frames.
+
+      * **minmax**: Minimum and maximum values at each pixel are
+        rejected.
+
+    .. warning:: No rejection operation can be performed with less
+      than 3 frames.
+    """
+    dimx, dimy, dimz = frames.shape
+    if dimz < 3: raise Exception('There must be more than 2 frames to combine')
+    if reject_mode not in (0, 1, 2):
+        raise Exception('Bad rejection mode. Must be 0, 1 or 2.')
+    if combine_mode not in (0, 1):
+        raise Exception('Bad combining mode. Must be 0 or 1')
+
+    rejects2d = np.zeros((dimx, dimy), dtype=np.uint8)
+
+    frames = np.sort(np.asarray(frames, dtype=float), axis=2)
+
+    ## Rejection
+    # minmax
+    if reject_mode == 2:
+        frames = frames[:,:,1:-1]
+        rejects2d.fill(2)
+
+    # sigclip or avsigclip
+    else:
+        mean2d = np.nanmean(frames[:,:,1:-1], axis=2)
+        std2d = np.nanstd(frames[:,:,1:-1], axis=2)
+        while True:
+            if reject_mode == 0:
+                sqrtmean2d = np.sqrt(np.abs(mean2d))
+                sqrtmean2d[mean2d == 0] = np.nan
+                std2d = (sqrtmean2d.T
+                         * np.nanmean(std2d / sqrtmean2d, axis=1)).T
+
+            framesdiff = np.abs(frames - mean2d[:,:,np.newaxis])
+            max2d = np.nanmax(framesdiff, axis=2)
+
+            # all-NaN slices cannot be rejected, their values are set to
+            # 0 to avoid a ValueError in nanargmax
+            nans = np.isnan(max2d)
+            framesdiff[nans] = 0.
+            max2d[nans] = std2d[nans] * sigma * 2
+
+            mask2d = np.nonzero(np.logical_and(max2d > std2d * sigma,
+                                               rejects2d < dimz - nkeep))
+            if mask2d[0].size == 0:
+                break
+            frames[mask2d[0], mask2d[1],
+                   np.nanargmax(framesdiff, axis=2)[mask2d]] = np.nan
+            rejects2d[mask2d] += 1
+            mean2d = np.nanmean(frames, axis=2)
+            std2d = np.nanstd(frames, axis=2)
+
+    ## Combination
+    if combine_mode == 0:
+        result = np.nanmean(frames, axis=2)
+    else:
+        result = np.nanmedian(frames, axis=2)
+
+    if return_std_frame:
+        return result, rejects2d, np.nanstd(frames, axis=2)
+    return result, rejects2d
 
 
 def get_box_coords(ix, iy, box_size,
@@ -329,9 +579,9 @@ def get_box_coords(ix, iy, box_size,
 
     :return: x_min, x_max, y_min, y_max
     """
-    return orb.cutils.get_box_coords(int(ix), int(iy), int(box_size),
-                                     int(x_lim_min), int(x_lim_max),
-                                     int(y_lim_min), int(y_lim_max))
+    return _get_box_coords(int(ix), int(iy), int(box_size),
+                           int(x_lim_min), int(x_lim_max),
+                           int(y_lim_min), int(y_lim_max))
 
 
 def correct_map2d(map2d, bad_value=np.nan):
@@ -492,7 +742,7 @@ def transform_frame(frame, x_min, x_max, y_min, y_max,
         zy = float(zoom_factor)
         
     ## create transform maps for mapping function
-    transx, transy = orb.cutils.create_transform_maps(
+    transx, transy = create_transform_maps(
         frame.shape[0], frame.shape[1], d[0], d[1], d[2], d[3], d[4], rc[0],
         rc[1], zx, zy, sip_A, sip_B)
 
@@ -608,7 +858,23 @@ def low_pass_image_filter(im, deg):
     if 2 * deg >= max(im.shape):
         raise Exception('Kernel degree is too high given the image size')
 
-    return orb.cutils.low_pass_image_filter(np.copy(im).astype(float), int(deg))
+    deg = int(deg)
+    im = np.array(im, dtype=float)
+    real_nans = np.isnan(im)
+    im[np.isinf(im)] = np.nan
+    kernel = gaussian_kernel(deg)
+    final_im = ndimage.convolve(im, kernel, mode='nearest')
+
+    # pixels lost because of a NaN in their neighbourhood are computed
+    # again without the NaNs
+    new_nans = np.nonzero(~np.isfinite(final_im) & ~real_nans)
+    for ix, iy in zip(*new_nans):
+        if (deg <= ix < im.shape[0] - deg and deg <= iy < im.shape[1] - deg):
+            box = im[ix-deg:ix+deg+1, iy-deg:iy+deg+1]
+            weight = np.sum(kernel[~np.isnan(box)])
+            final_im[ix,iy] = (np.nansum(box * kernel) / weight
+                               if weight > 0 else 0.)
+    return final_im
 
 def filter_background(im):
     """Filter modulated background
@@ -625,7 +891,7 @@ def smooth_map(pm, binning=20, smoothdeg=3):
     pmb = orb.utils.image.nanbin_image(pm, binning)
     pmbs = ndimage.median_filter(pmb, size=smoothdeg, mode='nearest')
     pmbs = orb.utils.image.low_pass_image_filter(pmbs, smoothdeg)
-    mod = orb.cutils.unbin_image(pmbs, pm.shape[0], pm.shape[1])
+    mod = unbin_image(pmbs, pm.shape[0], pm.shape[1])
     err = pm - mod
     logging.info('smoothing residual std: {}'.format(np.nanstd(err)))
     return mod, err
@@ -793,179 +1059,6 @@ def fit_map_zernike(data_map, weights_map, nmodes):
         fit_error * 100.))
 
     return data_map_fit, res_map, fit_error
-
-def fit_map(data_map, err_map, smooth_deg):
-    """Fit map with low order polynomials
-
-    :param data_map: data map
-
-    :param err_map: error map
-
-    :param smooth_deg: Degree of fit smoothing (beware of high
-      smoothing degrees)
-
-    :return: a tuple: (fitted data map, residual map, fit RMS error)
-    """
-
-    def smooth_fit_parameters(coeffs_list, err_list, order, smooth_deg):
-        """
-        Smooth the fitting parameters for a particular order of the
-        polynomial fit.
-        """
-        coeffs = coeffs_list[:,order]
-        w = np.squeeze((1./err_list)**2.)
-        return orb.utils.vector.polyfit1d(coeffs, smooth_deg, w=w,
-                                          return_coeffs=True)
-
-    def model(fit_coeffs, coeffs_smooth_deg, dimx, dimy):
-        fit_coeffs = fit_coeffs.reshape((np.size(fit_coeffs)
-                                         /(coeffs_smooth_deg + 1),
-                                         coeffs_smooth_deg + 1))
-        fitted_data_map = np.zeros((dimx, dimy), dtype=float)
-        params_fit_list = list()
-        # compute coeffs 
-        for ideg in range(coeffs_smooth_deg + 1):
-            params_fit_list.append(np.polynomial.polynomial.polyval(
-                np.arange(dimy), fit_coeffs[ideg,:]))
-        params_fit_list = np.array(params_fit_list)
-        # compute map
-        for ij in range(dimy):
-            fitted_data_map[:,ij] = np.polynomial.polynomial.polyval(
-                np.arange(dimx), params_fit_list[:, ij])
-        return fitted_data_map
-    
-    def diff(fit_coeffs, data_map, coeffs_smooth_deg, err_map):
-        fitted_data_map = model(fit_coeffs, coeffs_smooth_deg,
-                                data_map.shape[0],
-                                data_map.shape[1])
-        
-        res = (data_map - fitted_data_map)/err_map
-        res = res[np.nonzero(~np.isnan(res))]
-        res = res[np.nonzero(~np.isinf(res))]
-        return res.flatten()
-  
-
-    coeffs_smooth_deg = smooth_deg + 1
-    coeffs_list = list()
-    err_list = list()
-    dimx, dimy = data_map.shape
-    
-    ## 1st pass: fit lines independantly with a polynomial
-    for ij in range(dimy):
-        imap = data_map[:,ij]
-        ierr = err_map[:,ij]
-        w = (1./ierr)**2.
-        
-        w[np.nonzero(np.isinf(w))] = np.nan
-        
-        # reject columns with too much NaNs
-        if np.sum(~np.isnan(imap)* ~np.isnan(w)) > dimy/3.:
-            vect, coeffs = orb.utils.vector.polyfit1d(
-                imap, smooth_deg, w=w, return_coeffs=True)
-            coeffs_list.append(coeffs[0])
-            err_list.append(coeffs[1][0])
-            
-        else:
-            bad_coeffs = np.empty(smooth_deg + 1, dtype=float)
-            bad_coeffs.fill(np.nan)
-            coeffs_list.append(bad_coeffs)
-            err_list.append(np.nan)
-            
-    ## first fit returns smooth_deg + 1 coefficient for each line
-    coeffs_list = np.array(coeffs_list)
-    err_list = np.array(err_list)
-
-    if np.all(np.isnan(coeffs_list)):
-        raise Exception('All fit coeffs are NaNs !')
-        
-    ## 2nd pass: fit coeffs are smoothed with a polynomial also (which
-    ## gives a list of coefficients to recover the first coefficients)
-    coeffs_coeffs_list = list()
-    for ideg in range(smooth_deg + 1):
-        fitted_coeffs, coeffs_coeffs = smooth_fit_parameters(
-            coeffs_list, err_list, ideg, coeffs_smooth_deg)
-        coeffs_coeffs_list.append(coeffs_coeffs[0])
-    
-    coeffs_coeffs_list = np.array(coeffs_coeffs_list)
-    
-    ## coeffs optimization over the real data map
-    fit = optimize.leastsq(diff, coeffs_coeffs_list.flatten(),
-                           args=(data_map, smooth_deg, err_map),
-                           maxfev=1000, full_output=True,
-                           xtol=1e-6)
-    
-    if fit[-1] <= 4:
-        fitted_data_map = model(fit[0], smooth_deg, dimx, dimy)
-    
-    else:
-        raise Exception('Fit could not be optimized')
-
-    ## Error computation
-    # Creation of the error map: The error map gives the 
-    # Squared Error for each point used in the fit point. 
-    res_map = data_map - fitted_data_map
-
-    # The square root of the mean of this map is then normalized
-    # by the range of the values fitted. This gives the Normalized
-    # root-mean-square deviation
-    fit_rms_error =(np.nanmean(np.sqrt(res_map**2.))
-                / (np.nanmax(data_map) - np.nanmin(data_map)))
-
-    return fitted_data_map, res_map, fit_rms_error
-
-
-def tilt_calibration_laser_map(cmap, calib_laser_nm, phi_x, phi_y, phi_r):
-    """Tilt and rotate a calibration laser map.
-
-    :param cmap: calibration laser map.
-    :param calib_laser_nm: Calibration laser wavelength in nm.
-    :param phi_x: tilt angle along X axis (degrees).
-    :param phi_y: tilt angle along Y axis (degrees).
-    :param phi_r: Rotation angle (degrees).
-    """
-    phi_x = phi_x / 180. * np.pi
-    phi_y = phi_y / 180. * np.pi
-    phi_r = phi_r / 180. * np.pi
-    
-    xc, yc = cmap.shape[0]/2, cmap.shape[1]/2
-    theta_map = np.arccos(calib_laser_nm / cmap)
-    theta_c = theta_map[xc, yc]
-    theta_map -= theta_c
-    
-    X, Y = np.mgrid[0:cmap.shape[0], 0:cmap.shape[1]].astype(float)
-    X -= xc
-    Y -= yc
-    
-    alpha = np.pi/2. - theta_map
-
-    if phi_r != 0:
-        Xr = X * np.cos(phi_r) - Y * np.sin(phi_r)
-        Yr = X * np.sin(phi_r) + Y * np.cos(phi_r)
-        X = Xr
-        Y = Yr
-    
-    if phi_x != 0.:
-        alpha2 = np.pi/2. - theta_map - phi_x
-        ratio = np.sin(alpha) / np.sin(alpha2)
-        X *= ratio
-        
-    if phi_y != 0.:
-        alpha2 = np.pi/2. - theta_map - phi_y
-        ratio = np.sin(alpha) / np.sin(alpha2)
-        Y *= ratio
-    
-    f_theta = interpolate.RectBivariateSpline(
-        np.arange(cmap.shape[0], dtype=float)-xc,
-        np.arange(cmap.shape[1], dtype=float)-yc,
-        theta_map, kx=1, ky=1, s=0)
-    
-    new_calib_map = calib_laser_nm / np.cos(f_theta.ev(X, Y) + theta_c)
-    # reject extrapolated values
-    new_calib_map[np.nonzero(
-        (X < -xc) + (X >= cmap.shape[0] - xc)
-        + (Y < -yc) + (Y >= cmap.shape[1] - yc))] = np.nan
-    
-    return new_calib_map
 
 def simulate_theta_map(nx, ny, pixel_size,
                        mirror_distance,
@@ -1314,9 +1407,6 @@ def fit_calibration_laser_map(calib_laser_map, calib_laser_nm, pixel_size=15.,
     print_params(params, fit[2]['fvec'], p_ind)
 
     logging.info('  > Second fit on the central portion of the calibration laser map ({:.1f}% of the total size)'.format(CENTER_COEFF*100))
-    ## p_var = np.array([params[0], 0., params[2], 0., 0., 0.])
-    ## p_ind = np.array([0, 0, 0, 0, 0, 0, 1])
-    ## p_fix = np.array([calib_laser_nm])
     p_var = np.array([params[0], 0., params[2], 0., 0.])
     p_ind = np.array([0, 0, 0, 0, 0, 1, 1])
     p_fix = np.array([0., calib_laser_nm])
@@ -1338,9 +1428,6 @@ def fit_calibration_laser_map(calib_laser_map, calib_laser_nm, pixel_size=15.,
         0, calib_laser_map_bin.shape[0],
         0, calib_laser_map_bin.shape[1])
     calib_laser_map_bin_large = calib_laser_map_bin[xmin:xmax,ymin:ymax]
-    ## p_var = np.array(params[:-1])
-    ## p_ind = np.array([0, 0, 0, 0, 0, 0, 1])
-    ## p_fix = np.array([calib_laser_nm])
     p_var = np.array([params[0], 0., params[2], 0., 0.])
     p_ind = np.array([0, 0, 0, 0, 0, 1, 1])
     p_fix = np.array([0., calib_laser_nm])
@@ -1353,26 +1440,6 @@ def fit_calibration_laser_map(calib_laser_map, calib_laser_nm, pixel_size=15.,
     params = get_p(fit[0], p_fix, p_ind)
     print_params(params, fit[2]['fvec'], p_ind)
 
-    ## logging.info('  > Third fit on all the map ({:.1f}% of the total size)'.format(LARGE_COEFF*100))
-    ## xmin,xmax,ymin,ymax = get_box_coords(
-    ##     calib_laser_map_bin.shape[0]/2,
-    ##     calib_laser_map_bin.shape[1]/2,
-    ##     int(LARGE_COEFF*calib_laser_map_bin.shape[0]),
-    ##     0, calib_laser_map_bin.shape[0],
-    ##     0, calib_laser_map_bin.shape[1])
-    ## calib_laser_map_bin_large = calib_laser_map_bin[xmin:xmax,ymin:ymax]
-    ## p_var = np.array(params[0:3])
-    ## p_ind = np.array([0, 0, 0, 1, 1, 1, 1])
-    ## p_fix = np.array([0,0,0,calib_laser_nm])
-    
-    ## fit = scipy.optimize.leastsq(diff_laser_map, p_var,
-    ##                              args=(p_fix, p_ind, calib_laser_map_bin_large,
-    ##                                    float(pixel_size*binning)),
-    ##                              full_output=True)
-    ## params = get_p(fit[0], p_fix, p_ind)
-    ## print_params(params, fit[2]['fvec'], p_ind)
-
-    
     new_calib_laser_map = model_laser_map(
         params, calib_laser_map.shape[0], calib_laser_map.shape[1], pixel_size)
     
@@ -1521,49 +1588,6 @@ def in_ellipse(x, y, x0, y0, rX, rY, theta):
     Y = (x - x0) * np.sin(a) - (y - y0) * np.cos(a)
     return np.sqrt(X**2. + (e*Y)**2.) < rX
 
-def extract_elliptical_profile(im, x0, y0, rX, rY, theta, n=20, percentile=None):
-    """Extract the elliptical profile of a source
-
-    :param im: Image
-    :param x0: X position of the center
-    :parma y0: Y position of the center
-    :param theta: Angle of the ellipse (in deg)
-    :param rX: Radius of the X axis
-    :param rY: Radius of the Y axis
-    :param n: (Optional) Number of divisions (default 20)
-    
-    :param percentile: (Optional) percentile instead of std. Return
-      (r, lmedian, [lmin, lmax]). Remember that the 1-sigma percentile
-      is 15.865 for a gaussian distribution (default None).
-    
-
-    :return: a tuple (r, l, lerr) where r is the list of radiuses
-      along rX, l the mean luminosity in the ellipse portion
-      corresponding to the radius, lerr the standard deviation of the
-      luminosity in the same portion of the ellipse.
-    """
-    im = im
-    X, Y = np.mgrid[0:im.shape[0],0:im.shape[1]]
-    l = list()
-    lerr = list()
-    r = list()
-    coeffs = np.linspace(0, 1, n+1)[1:]
-    for i in range(n):
-        mask = in_ellipse(X, Y, x0, y0, coeffs[i]*rX, coeffs[i]*rY, theta)
-        if i > 0:
-            mask -= in_ellipse(X, Y, x0, y0, coeffs[i-1]*rX, coeffs[i-1]*rY, theta)
-            r.append((coeffs[i] + coeffs[i-1])/2. * rX)
-        else: r.append(coeffs[i]/2. * rX)
-        l.append(np.nanmedian(im[mask]))
-        if percentile is None:
-            lerr.append(np.nanstd(im[mask]))
-        else:
-            lerr.append([
-                np.nanpercentile(im[mask], percentile),
-                np.nanpercentile(im[mask], 100. - percentile)])
-    return np.array(r), np.array(l), np.array(lerr)
-      
-    
 def bf_laser_aligner(im1, im2, init_dx, init_dy, init_angle, zf,  binning=4):
     """Align two complementary laser frames (i.e. cam1 and cam2) with
     a brute force algorithm.
@@ -1826,7 +1850,6 @@ def get_quadrant_dims(quad_number, dimx, dimy, div_nb):
 
     if (quad_number < 0) or (quad_number > quad_nb - 1):
         raise Exception("quad_number out of bounds [0," + str(quad_nb- 1) + "]")
-        return None
 
     index_x = quad_number % div_nb
     index_y = (quad_number - index_x) // div_nb
@@ -1857,3 +1880,243 @@ def bilinear_interpolation(c, x, y):
     if not 0 <= x <= 1: raise ValueError('x must be between 0 and 1')
     if not 0 <= y <= 1: raise ValueError('y must be between 0 and 1')
     return c[0,0,:] + (c[1,0,:] - c[0,0,:]) * x + (c[0,1,:] - c[0,0,:]) * y + (c[0,0,:] + c[1,1,:] - c[1,0,:] - c[0,1,:]) * x * y
+
+def transform_A_to_B(x1, y1, dx, dy, dr, da, db, xrc, yrc, zx, zy,
+                     x1_err=0., y1_err=0., dx_err=0., dy_err=0.,
+                     dr_err=0., zx_err=0., zy_err=0., return_err=False):
+    """Transform star positions in camera A to the same star position
+    in camera B given the transformation parameters
+
+    :param x1: x coordinate to transform
+    :param y1: y coordinate to transform
+    :param dx: translation along x
+    :param dy: translation along y
+    :param dr: rotation in the plane of the image (in degrees)
+    :param da: tip angle (in degrees)
+    :param db: tilt angle (in degrees)
+    :param xrc: x coordinate of the rotation center
+    :param yrc: y coordinate of the rotation center
+    :param zx: zoom coefficient along x
+    :param zy: zoom coefficient along y
+    :param x1_err: (Optional) Error on x1 estimate (default 0.)
+    :param y1_err: (Optional) Error on y1 estimate (default 0.)
+    :param dx_err: (Optional) Error on dx estimate (default 0.)
+    :param dy_err: (Optional) Error on dy estimate (default 0.)
+    :param dr_err: (Optional) Error on dr estimate (default 0.)
+    :param zx_err: (Optional) Error on zx estimate (default 0.)
+    :param zy_err: (Optional) Error on zy estimate (default 0.)
+    :param return_err: (Optional) If True, the error on the estimate
+      of x2 and y2 is returned.
+
+    :return: (x2, y2) = f(x1, y1). (x2, y2, x2_err, y2_err) if
+      return_err is True.
+    """
+    dr = math.radians(dr)
+    da = math.radians(da)
+    db = math.radians(db)
+
+    x2, y2 = _transform_A_to_B(
+        float(x1), float(y1), float(dx), float(dy), dr, da, db,
+        float(xrc), float(yrc), float(zx), float(zy))
+    if not return_err:
+        return x2, y2
+
+    x = x1 / math.cos(da) / zx
+    y = y1 / math.cos(db) / zy
+    x_err = math.hypot(x * math.hypot(zx_err / zx, x1_err / x1), dx_err)
+    y_err = math.hypot(y * math.hypot(zy_err / zy, y1_err / y1), dy_err)
+
+    # rotation
+    x = x - dx - xrc
+    y = y - dy - yrc
+    cosr = math.cos(-dr)
+    sinr = math.sin(-dr)
+    cosr_err = math.radians(dr_err) * sinr
+    sinr_err = math.radians(dr_err) * cosr
+    x2_err = math.sqrt((x_err * cosr)**2 + (cosr_err * x)**2
+                       + (y_err * sinr)**2 + (sinr_err * y)**2)
+    y2_err = math.sqrt((y_err * cosr)**2 + (cosr_err * y)**2
+                       + (x_err * sinr)**2 + (sinr_err * x)**2)
+    return x2, y2, x2_err, y2_err
+
+def transform_B_to_A(x1, y1, dx, dy, dr, da, db, xrc, yrc, zx, zy):
+    """Transform star positions in camera B to the same star position
+       in camera A given the transformation parameters.
+
+    .. warning:: this function is meant to be the inverse of
+      transform_A_to_B. Given the output of transform_A_to_B and the
+      **SAME transformation parameters** the initial positions must be
+      returned by this function within the numerical error. i.e. if
+      (Xb, Yb) = A_to_B(Xi,Yi,p) and (Xa, Ya) = B_to_A(Xb, Yb, p) then
+      Xa - Xi ~ 1e-13 and Ya - Yi ~ 1e-13 (for float64 numbers)
+
+    See :py:meth:`~transform_A_to_B` for the definition of the parameters.
+    """
+    dr = math.radians(dr)
+    x2 = ((x1 - xrc) * math.cos(dr) - (y1 - yrc) * math.sin(dr) + xrc
+          + dx) * math.cos(math.radians(da)) * zx
+    y2 = ((y1 - yrc) * math.cos(dr) + (x1 - xrc) * math.sin(dr) + yrc
+          + dy) * math.cos(math.radians(db)) * zy
+    return x2, y2
+
+def sip_im2pix(im_coords, sip, tolerance=1e-8):
+    """Transform perfect pixel positions to distorded pixels positions
+
+    :param im_coords: perfect pixel positions as an Nx2 array of floats.
+    :param sip: pywcs.WCS() instance containing SIP parameters.
+    :param tolerance: tolerance on the iterative method.
+    """
+    xcoord, ycoord = sip.wcs_pix2world(im_coords[:,1], im_coords[:,0], 0)
+    xcoord, ycoord = sip.all_world2pix(xcoord, ycoord, 0, tolerance=tolerance)
+    return np.array([ycoord, xcoord]).T
+
+def sip_pix2im(pix_coords, sip):
+    """Transform distorded pixel positions to perfect pixels positions
+
+    :param pix_coords: distorded pixel positions as an Nx2 array of floats.
+    :param sip: pywcs.WCS() instance containing SIP parameters.
+    """
+    xcoord, ycoord = sip.all_pix2world(pix_coords[:,1], pix_coords[:,0], 0)
+    xcoord, ycoord = sip.wcs_world2pix(xcoord, ycoord, 0)
+    return np.array([ycoord, xcoord]).T
+
+def create_transform_maps(nx, ny, dx, dy, dr, da, db, xrc, yrc, zx, zy,
+                          sip_A, sip_B):
+    """Create the 2 transformation maps used to compute the
+    geometrical transformation.
+
+    :param nx: size of the frame along x axis
+    :param ny: size of the frame along y axis
+
+    :param sip_A: pywcs.WCS() instance containing SIP parameters of
+      the output image (or None).
+    :param sip_B: pywcs.WCS() instance containing SIP parameters of
+      the input image (or None).
+
+    See :py:meth:`~transform_A_to_B` for the definition of the other
+    parameters.
+    """
+    def apply_sip(func, outx, outy, sip):
+        coords = func(np.array([outx.flatten(), outy.flatten()]).T, sip)
+        return (np.ascontiguousarray(coords[:,0]).reshape(outx.shape),
+                np.ascontiguousarray(coords[:,1]).reshape(outy.shape))
+
+    outx, outy = np.mgrid[0:nx, 0:ny].astype(float)
+    if sip_A is not None:
+        outx, outy = apply_sip(sip_pix2im, outx, outy, sip_A)
+
+    _transform_maps_A_to_B(
+        outx, outy, float(dx), float(dy),
+        math.radians(dr), math.radians(da), math.radians(db),
+        float(xrc), float(yrc), float(zx), float(zy))
+
+    if sip_B is not None:
+        outx, outy = apply_sip(sip_im2pix, outx, outy, sip_B)
+
+    return outx, outy
+
+def gaussian_kernel(deg):
+    """Return a gaussian kernel.
+
+    The value of each pixel is the integral of the gaussian over the
+    whole pixel because the shape of the gaussian is not linear at
+    all. The estimation is done by subdividing each pixel in 9x9
+    sub-pixels.
+
+    The degree gives the size of the kernel's side : size = 2 * deg + 1
+
+    :param deg: The degree of the kernel. Must be >= 0.
+    """
+    PRECISION_COEFF = 9 # must be odd and >= 3
+    if deg < 0: raise Exception('deg must be >= 0')
+
+    sz = 2 * int(deg) + 1
+    # sub-pixels positions, the gaussian is separable
+    x = np.arange(sz * PRECISION_COEFF) - (sz * PRECISION_COEFF / 2. - 0.5)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        profile = np.exp(-x**2 / (2. * (deg / 2. * PRECISION_COEFF)**2))
+    profile = np.sum(profile.reshape((sz, PRECISION_COEFF)), axis=1)
+    kernel = np.outer(profile, profile)
+    return kernel / np.nansum(kernel)
+
+def unbin_image(im, nx, ny):
+    """Unbin a binned image (restore the image binned with the
+    function :py:func:`~orb.utils.image.nanbin_image`) with a bilinear
+    interpolation. Pixels on the borders are set to NaN.
+
+    :param im: Image to unbin.
+
+    :param nx: X dimension of the unbinned image.
+
+    :param ny: Y dimension of the unbinned image.
+    """
+    return _unbin_image(np.ascontiguousarray(im, dtype=float),
+                        int(nx), int(ny))
+
+def subtract_local_background(frame, box_size, big_box_coeff):
+    """Replace each pixel by the mean value in a box around it minus the
+    median of the background.
+
+    :param frame: Frame to filter
+
+    :param box_size: Size of the box
+
+    :param big_box_coeff: Coeff by which the box size is multiplied to
+      get the background box size.
+    """
+    return _subtract_local_background(
+        np.ascontiguousarray(frame, dtype=float),
+        int(box_size), int(box_size) * int(big_box_coeff))
+
+def detect_cosmic_rays(frame, crs_list, box_size, detect_coeff):
+    """Check if a given pixel is a cosmic ray (classic detection).
+
+    classic detection: pixel value is checked against standard
+    deviation of values in a box around the pixel.
+
+    :param frame: Frame to check
+
+    :param crs_list: List of pixels to check (same format as the output
+      of np.nonzero)
+
+    :param box_size: Size of the box in pixels
+
+    :param detect_coeff: Coefficient of detection (number of sigmas
+      threshold)
+
+    :return: Map of the cosmic rays (1 for a cosmic ray, else 0)
+    """
+    frame = np.ascontiguousarray(frame, dtype=np.float32)
+    crx, cry = (np.array(crs, dtype=np.int64) for crs in crs_list)
+    workframe = np.copy(frame)
+    workframe[(crx, cry)] = np.nan
+    cr_map = np.zeros(frame.shape, dtype=np.uint8)
+    _detect_cosmic_rays(
+        frame, workframe, crx, cry, int(box_size), float(detect_coeff), cr_map)
+    return cr_map
+
+def check_cosmic_rays_neighbourhood(frame, cr_map, box_size, detect_coeff):
+    """Check the neighbourhood around detected cosmic rays in a frame.
+
+    :param frame: Frame to check
+
+    :param cr_map: Map of the cosmic-rays positions (boolean map, 1
+      is a cosmic ray). It is updated in place.
+
+    :param box_size: Size of the box checked around each cr.
+
+    :param detect_coeff: Coefficient of detection (number of sigmas
+      threshold)
+
+    :return: The updated map
+    """
+    frame = np.ascontiguousarray(frame, dtype=np.float32)
+    crx, cry = np.nonzero(cr_map)
+    workframe = np.copy(frame)
+    workframe[(crx, cry)] = np.nan
+    new_crs = np.zeros(frame.shape, dtype=np.uint8)
+    _check_cosmic_rays_neighbourhood(
+        frame, workframe, crx, cry, int(box_size), float(detect_coeff),
+        new_crs)
+    cr_map[np.nonzero(new_crs)] = 1
+    return cr_map

@@ -28,7 +28,6 @@ except ImportError: pass
 import orb.utils.spectrum
 import orb.utils.parallel
 import orb.utils.io
-import orb.utils.filters
 import orb.utils.photometry
 from orb.core import ProgressBar
 import orb.core
@@ -158,20 +157,6 @@ class Cube(orb.core.Tools):
         """
         return self._get_hdf5_quad_path(quad_index) + '/data'
         
-
-    def _get_hdf5_header_path(self, frame_index):
-        """Return path to the header of a given frame in an HDF5 cube.
-
-        :param frame_index: Index of the frame
-        """
-        return self._get_hdf5_frame_path(frame_index) + '/header'
-
-    def _get_hdf5_quad_header_path(self, quad_index):
-        """Return path to the header of a given quadrant in an HDF5 cube.
-
-        :param frame_index: Index of the quadrant
-        """
-        return self._get_hdf5_quad_path(quad_index) + '/header'
 
     def _get_hdf5_frame_path(self, frame_index):
         """Return path to a given frame in an HDF5 cube.
@@ -514,5 +499,3 @@ class HDFCube(Cube):
                     raise Exception('Attribute {} is missing. The HDF5 cube seems badly formatted. Try to create it again with the last version of ORB.'.format(attr))
                 else:
                     return None
-                   
-

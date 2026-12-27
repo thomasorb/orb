@@ -725,7 +725,6 @@ class Image(Frame2D):
         
         # Query to get reference star positions in degrees
         if sl_cat_deg is None:
-            #star_list_query = self.query_gaia(max_stars=100 * max_stars_detect)
             star_list_query = self.get_stars_from_catalog(max_stars=100 * max_stars_detect)
             star_list_query = np.array([star_list_query.ra.values, star_list_query.dec.values]).T
             # reference star position list in degrees
@@ -743,12 +742,6 @@ class Image(Frame2D):
                 len(sl_cat_deg), MIN_STAR_NB))
             
             
-        # ## Define a basic WCS        
-        # wcs = orb.utils.astrometry.create_wcs(
-        #     self.params.target_x, self.params.target_y,
-        #     deltax, deltay, self.params.target_ra, self.params.target_dec,
-        #     self.params.wcs_rotation, sip=self.get_wcs())
-        
         # Compute initial star positions from initial transformation
         # parameters
         # rmax = max(self.dimx, self.dimy) / np.sqrt(2)
@@ -832,10 +825,6 @@ class Image(Frame2D):
 
             logging.info('{} stars fitted'.format(len(fit.dropna())))
 
-            #wcs = self.fit_sip(sl_cat_pix,
-            #                   orb.utils.astrometry.df2list(fit),
-            #                   params=None, init_sip=self.get_wcs(),
-            #                   err=None, sip_order=sip_order)
 
             wcs = orb.utils.astrometry.fit_sip_from_points(
                 (fit.x.values, fit.y.values), (sl_cat_deg[:,0], sl_cat_deg[:,1]),
@@ -981,46 +970,6 @@ class Image(Frame2D):
                 return self.get_wcs()
         else:
             return fit_params
-
-
-    # def fit_sip(self, star_list1, star_list2, params=None, init_sip=None,
-    #             err=None, sip_order=2, crpix=None, crval=None):
-    #     """FIT the distortion correction polynomial to match two lists
-    #     of stars (the list of stars 2 is distorded to match the list
-    #     of stars 1).
-
-    #     .. warning:: If you want to fit a SIP for a WCS do not use
-    #       this function. Use register(skip_registration=True,
-    #       compute_distortion=True, sip_order=anything > 2).
-
-    #     :param star_list1: list of stars 1
-        
-    #     :param star_list2: list of stars 2
-        
-    #     :param params: (Optional) Transformation parameter to go from
-    #       the list of stars 1 to the list of stars 2. Must be a tuple
-    #       [dx, dy, dr, da, db, rcx, rcy, zoom_factor] (default None).
-
-    #     :param init_sip: (Optional) Initial SIP (an astropy.wcs.WCS object,
-    #       default None)
-
-    #     :param err: (Optional) error on the star positions of the star
-    #       list 2 (default None).
-          
-    #     :param sip_order: (Optional) SIP order (default 2).
-
-    #     :param crpix: (Optional) If an initial wcs is not given (init_sip
-    #       set to None) this header value must be given.
-
-    #     :param crval: (Optional) If an initial wcs is not given (init_sip
-    #       set to None) this header value must be given.
-
-    #     """            
-    #     return orb.utils.astrometry.fit_sip(
-    #         self.get_scale(), star_list1, star_list2,
-    #         params=params, init_sip=init_sip, err=err, sip_order=sip_order,
-    #         crpix=crpix, crval=crval)
-
 
 
     def fit_stars(self, star_list, **kwargs):
@@ -1344,16 +1293,6 @@ class Image(Frame2D):
         if correct_distortion:
             logging.info('Computing distortion correction polynomial (SIP)')
 
-            ############################
-            ### plot stars positions ###
-            ############################
-            ## import pylab as pl
-            ## im = pl.imshow(self.image1.T, vmin=0, vmax=1000)
-            ## im.set_cmap('gray')
-            ## pl.scatter(self.astro1.star_list[:,0], self.astro1.star_list[:,1],
-            ##            edgecolor='red', linewidth=2., alpha=1.,
-            ##            facecolor=(0,0,0,0))
-            ## pl.show()
 
 
             # fit stars
@@ -1370,22 +1309,6 @@ class Image(Frame2D):
             ## stars of the frame 2 onto the stars of the frame 1
 
             raise Exception('deprecated: must be replaced with a call to orb.utils.astrometry.fit_sip_from_points')
-            sip = self.fit_sip(
-                np.copy(star_list2),
-                orb.utils.astrometry.df2list(fit_results),
-                init_sip=self.get_wcs(),
-                crpix=self.get_wcs().wcs.crpix,
-                crval=self.get_wcs().wcs.crval)
-            self.set_wcs(sip)
-            im2wcs = image2.get_wcs()
-            im2wcs.sip = None
-            image2.set_wcs(im2wcs)
-
-            star_list2 = orb.utils.astrometry.transform_star_position_A_to_B(
-                np.copy(star_list1),
-                [coeffs.dx, coeffs.dy, coeffs.dr, coeffs.da, coeffs.db],
-                coeffs.rc, coeffs.zoom,
-                sip_A=self.get_wcs(), sip_B=image2.get_wcs())
 
         else:
             # fit stars
@@ -1422,20 +1345,6 @@ class Image(Frame2D):
             else:
                 raise Exception('Mean difference on star positions is too bad: {} pixels = {} arcsec'.format(final_err, self.pix2arc(final_err)))
         
-
-        ### PLOT ERROR ON STAR POSITIONS ###
-        ## import pylab as pl
-        ## scale = self.astro1.scale
-        ## pl.errorbar(dx_fit*scale, dy_fit*scale, xerr=err*scale,
-        ##             yerr=err*scale, linestyle='None')
-        ## circ = pl.Circle([0.,0.], radius=fwhm_arc/2.,
-        ##                  fill=False, color='g', linewidth=2.)
-        ## pl.gca().add_patch(circ)
-        ## pl.axes().set_aspect('equal')
-        ## pl.grid()
-        ## pl.xlim([-fwhm_arc/2.,fwhm_arc/2.])
-        ## pl.ylim([-fwhm_arc/2.,fwhm_arc/2.])
-        ## pl.show()
 
         return {'coeffs':[coeffs.dx, coeffs.dy, coeffs.dr, coeffs.da, coeffs.db],
                 'rc': coeffs.rc,

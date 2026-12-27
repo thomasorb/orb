@@ -24,7 +24,6 @@ import logging
 import numpy as np
 import warnings
 
-import orb.cutils
 import orb.utils.fft
 import orb.utils.vector
 import orb.utils.spectrum
@@ -61,44 +60,6 @@ def emccd_gain(real_counts, gain):
 
     return observed
 
-
-
-def step_interf(sigma_min, sigma_max, step_nb, symm=False):
-    """Simulate a step interferogram
-
-    ZPD is on the first sample of the returned interferogram.
-
-    :param sigma_ax: max frequency of the step (must be < step_nb/2)
-
-    :param step_nb: Length of the interferogram
-
-    :param symm: (Optional) If True, returned spectrum is symmetric,
-      it has two times more steps - 1. Zpd position is equal to
-      step_nb - 0.5.
-
-    .. note:: results are much better with a symmetric interferogram
-      but ZPD is not on the first sample and the spectrum must thus be
-      phase corrected.
-
-    """
-    if sigma_max > step_nb / 2.: raise ValueError('sigma_max must be < step_nb/2')
-    if sigma_min >= sigma_max: raise ValueError('sigma_min must be < sigma_max')
-    if not 0 <= sigma_min < sigma_max: raise ValueError('sigma_min must be < sigma_max and > 0')
-    jitter = float(jitter)
-    if not 0 <= jitter < 1: raise ValueError('jitter must be between 0 and 1')
-    
-    x = np.arange(step_nb, dtype=float)
-    x = x / (step_nb - 1.)
-
-    
-    fwhm = 1. / (float(sigma_max - sigma_min)) * orb.constants.FWHM_SINC_COEFF
-    interf = orb.utils.spectrum.sinc1d(x, 0, 1, 0, fwhm)
-    interf *= np.cos(2 * np.pi * x * (sigma_min + (sigma_max - sigma_min)/2.))
-
-    if symm:
-        return np.hstack((interf[::-1][:-1], interf))
-    else:
-        return interf
 
 
 def line_interf(sigma, step_nb, phi=0, symm=False, jitter=0.):
@@ -184,7 +145,6 @@ def fft(interf, zp_coeff=2, apod=None, phase=None):
     interf_fft = np.fft.fft(zp_interf)
     if phase is not None:
         interf_fft *= np.exp(1j * orb.utils.vector.interpolate_size(phase, interf_fft.shape[0], 1))
-    interf_fft = interf_fft[:interf_fft.shape[0]/2+1]
+    interf_fft = interf_fft[:interf_fft.shape[0]//2+1]
     axis = np.linspace(0, (step_nb - 1)/2., interf_fft.shape[0])
     return axis, interf_fft
-

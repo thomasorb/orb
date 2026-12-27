@@ -31,7 +31,7 @@ from astropy.wcs import FITSFixedWarning
 import astropy.io.votable
 import pandas as pd
 
-import orb.cutils
+import orb.utils.stats
 import h5py
 import datetime
 import orb.utils.validate
@@ -385,7 +385,8 @@ def read_fits(fits_path, no_error=False, nan_filter=False,
     hdulist.close
 
     if binning is not None:
-        fits_data = utils.image.bin_image(fits_data, binning)
+        import orb.utils.image
+        fits_data = orb.utils.image.bin_image(fits_data, binning)
 
     if (nan_filter):
         fits_data = np.nan_to_num(fits_data)
@@ -519,7 +520,7 @@ def read_spiomm_data(hdu, image_path, substract_bias=True):
 
         if substract_bias:
             ## create overscan line
-            overscan = orb.cutils.meansigcut2d(bias_frame, axis=1)
+            overscan = orb.utils.stats.meansigcut2d(bias_frame, axis=1)
             frame = (frame.T - overscan.T).T
 
         x_min = int(bias_frame.shape[0]/2.

@@ -28,7 +28,6 @@ from scipy import interpolate, signal
 
 import orb.utils.spectrum
 import orb.utils.stats
-import orb.cutils
 import orb.utils.validate
 
 def smooth(a, deg=2, kind='gaussian', keep_sides=True):
@@ -243,7 +242,42 @@ def fft_filter(a, cutoff_coeff, width_coeff=0.2, filter_type='high_pass'):
         raise Exception(
             "Bad filter type. Must be 'low_pass' or 'high_pass'")
     
-    return orb.cutils.fft_filter(a, cutoff_coeff, width_coeff, lowpass)
+    a = np.array(a, dtype=float) # copied because NaNs are replaced
+    n = a.size
+    half_n = n // 2
+
+    # design of one half of the window
+    icut = int(n * cutoff_coeff)
+    width = half_n * width_coeff
+    border = orb.utils.spectrum.gaussian1d(
+        np.arange(2 * math.ceil(width), dtype=float),
+        0., 1., half_n * cutoff_coeff - icut, width / 1.5)
+    border[0] = 1.
+
+    minx = icut - int(width / 2.)
+    maxx = minx + border.size
+    if minx < 0:
+        border = border[-minx:]
+        minx = 0
+    if maxx >= half_n:
+        border = border[:half_n-maxx]
+        maxx = half_n
+    half_window = np.zeros(half_n, dtype=float)
+    half_window[minx:maxx] = border
+    if minx > 0:
+        half_window[:minx+1] = 1.
+
+    if not lowpass:
+        half_window = 1. - half_window
+
+    window = np.concatenate(
+        (half_window, half_window[-1:] if n%2 else [], half_window[::-1]))
+
+    nans = np.isnan(a)
+    if nans.any():
+        a[nans] = np.nanmedian(a)
+
+    return np.fft.ifft(np.fft.fft(a) * window).real
 
 def polyfit1d(a, deg, w=None, return_coeffs=False):
     """Fit a polynomial to a 1D vector.

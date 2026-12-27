@@ -39,6 +39,7 @@ import traceback
 import inspect
 import re
 import datetime
+import copy
 import logging
 import warnings
 
@@ -67,8 +68,7 @@ try: import pygit2
 except ImportError: pass
 
 ## MODULES IMPORTS
-import orb.utils.spectrum, orb.utils.parallel, orb.utils.io, orb.utils.filters
-import orb.cutils
+import orb.utils.spectrum, orb.utils.parallel, orb.utils.io
 
 import orb.utils.photometry, orb.utils.validate
 
@@ -263,7 +263,7 @@ class Logger(object):
         # clear old logging state
         self.root = self.getLogger()
         [self.root.removeHandler(ihand) for ihand in self.root.handlers[:]]
-        [self.root.removeFilter(ihand) for ifilt in self.root.filters[:]]
+        [self.root.removeFilter(ifilt) for ifilt in self.root.filters[:]]
 
         # init logging
         self.root.setLevel(self.level)
@@ -717,11 +717,6 @@ class Tools(object):
         """
         return os.path.join(os.path.split(__file__)[0], "data", file_name)
         
-    def _get_date_str(self):
-        """Return local date and hour as a short string 
-        for messages"""
-        return time.strftime("%y-%m-%d|%H:%M:%S ", time.localtime())
-
     def _get_config_file_path(self):
         """Return the full path to the configuration file given its name. 
 
@@ -780,26 +775,6 @@ class Tools(object):
         return filter_file_path
 
     
-    def _get_old_phase_file_path(self, filter_name):
-        """Return the full path to the phase file given the name of
-        the filter.
-
-        The file name must be 'phase_FILTER_NAME.orb' and it must be
-        located in orb/data/.
-
-        :param filter_name: Name of the filter.
-        """
-        filter_name = self._parse_filter_name(filter_name)
-        phase_file_path =  self._get_orb_data_file_path(
-            "phase_" + filter_name + ".old.hdf5")
-        
-        if not os.path.exists(phase_file_path):
-             logging.warning(
-                 "Phase file %s does not exist !"%phase_file_path)
-             return None
-         
-        return phase_file_path
-
     def _get_phase_file_path(self, filter_name):
         """Return the full path to the phase file given the name of
         the filter.
@@ -1060,11 +1035,6 @@ class Tools(object):
                     param_key, self.config_file_name))
             return None
 
-    def _get_ncpus(self):
-        """Return the number of CPUS available
-        """
-        return orb.utils.parallel.get_ncpus(int(self.config.NCPUS))
-        
     def _init_pp_server(self, silent=False, timeout=100):
         """Initialize a server for parallel processing.
 
@@ -2531,7 +2501,7 @@ class Vector1d(Data):
             try:
                 new_axis = Axis(new_axis)
             except Exception:
-                raise TypeError('axis must be compatible with an orb.core.Axis instance: {}'.format(e))
+                raise TypeError('axis must be compatible with an orb.core.Axis instance: {}'.format(type(new_axis)))
             
         if len(self.axis.data) == len(new_axis.data):
             if np.all(np.isclose(self.axis.data - new_axis.data, 0)):
@@ -2615,7 +2585,7 @@ class Vector1d(Data):
         out = self.copy()
         
         if not hasattr(np, opname):
-            raise AttributeError('unknown operation: {}'.format(e))
+            raise AttributeError('unknown operation: {}'.format(opname))
 
         # project arg on self axis
         if arg is not None:
@@ -3630,6 +3600,3 @@ class WCSData(Tools, Data):
                 hdffile.create_dataset(
                     '/dymap',
                     data=self.dxdymaps[1].astype(float))
-                
-
-

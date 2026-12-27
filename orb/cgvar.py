@@ -1,9 +1,9 @@
-# cython: embedsignature=True
+#!/usr/bin/python
 # *-* coding: utf-8 *-*
 # Author: Thomas Martin <thomas.martin.1@ulaval.ca>
-# File: gvarc.pyx
+# File: cgvar.py
 
-## Copyright (c) 2010-2017 Thomas Martin <thomas.martin.1@ulaval.ca>
+## Copyright (c) 2010-2020 Thomas Martin <thomas.martin.1@ulaval.ca>
 ## 
 ## This file is part of ORB
 ##
@@ -20,58 +20,43 @@
 ## You should have received a copy of the GNU General Public License
 ## along with ORB.  If not, see <http://www.gnu.org/licenses/>.
 
+"""
+Models of the emission lines which accept :py:class:`gvar.GVar` numbers:
+sinc, Dawson function and convolution of a sinc and a gaussian
+(sincgauss).
 
-cimport cython
-import cython
+.. note:: This module was formerly compiled with Cython. The fit does not
+  use it when the parameters are floats, see
+  :py:mod:`orb.utils.fitmodel`.
+"""
 
-cimport numpy as np
 import numpy as np
-
 import scipy.special
-cimport gvar
 import gvar
 import warnings
 
-cdef extern from "math.h":
-    double c_pow "pow" (double x,double y)
-    double c_sin "sin" (double x)
-    double c_cos "cos" (double x)
-    double c_tan "tan" (double x)
-    double c_sinh "sinh" (double x)
-    double c_cosh "cosh" (double x)
-    double c_tanh "tanh" (double x)
-    double c_log "log" (double x)
-    double c_exp "exp" (double x)
-    double c_sqrt "sqrt" (double x)
-    double c_asin "asin" (double x)
-    double c_acos "acos" (double x)
-    double c_atan "atan" (double x)
 
-
-def sinc_dfdx(np.ndarray[np.float64_t, ndim=1] x):
+def sinc_dfdx(x):
     """Derivative of the sinc function"""
-    cdef np.ndarray[np.float64_t, ndim=1] pi_x = np.pi * x
+    pi_x = np.pi * x
     return np.where(x != 0, (pi_x * np.cos(pi_x) - np.sin(pi_x)) / (pi_x * x), 0)
 
     
 def sinc1d(x):
     """sinc function"""
-    cdef int i
-
     if not isinstance(x[0], gvar.GVar):
         return np.sinc(x)
 
-    cdef np.ndarray[object, ndim=1] ans = np.empty(x.shape[0], x.dtype)
-    cdef np.ndarray[np.float64_t, ndim=1] f = np.sinc(gvar.mean(x))
-    cdef np.ndarray[np.float64_t, ndim=1] dfdx = sinc_dfdx(gvar.mean(x))
+    ans = np.empty(x.shape[0], x.dtype)
+    f = np.sinc(gvar.mean(x))
+    dfdx = sinc_dfdx(gvar.mean(x))
         
     for i in range(x.size):
         ans[i] = gvar.gvar_function(x[i], f[i], dfdx[i])
     return ans
 
 
-
-def dawsni_dfdx(double im):
+def dawsni_dfdx(im):
     """Derivative of the dawson function for an imaginary input
 
     :param im: Imaginary input
@@ -80,26 +65,21 @@ def dawsni_dfdx(double im):
     """
     return (2 * im * scipy.special.dawsn(1j * im) + 1j).imag
 
-def dawsni(gvar.GVar im):
+def dawsni(im):
     """Dawson function for an imaginary float input
 
     :param im: Imaginary gvar.GVar input
 
     :return: an imaginary gvar.GVar scalar
     """
-    cdef double f = scipy.special.dawsn(1j * im.mean).imag
-    cdef double dfdx = dawsni_dfdx(im.mean)
+    f = scipy.special.dawsn(1j * im.mean).imag
+    dfdx = dawsni_dfdx(im.mean)
     return gvar.gvar_function(im, f, dfdx)
     
 
-def sincgauss_real(double a,
-                   np.ndarray[np.float64_t, ndim=1] b):
+def sincgauss_real(a, b):
     """Sincgauss function of a and b which returns a real vector.
     """
-    cdef np.ndarray[np.complex128_t, ndim=1] dawson1
-    cdef np.ndarray[np.complex128_t, ndim=1] dawson2
-    cdef complex dawson3
-    
     dawson1 = scipy.special.dawsn(1j * a + b) * np.exp(2.* 1j * a *b)
     dawson2 = scipy.special.dawsn(1j * a - b) * np.exp(-2. * 1j * a *b)
     dawson3 = 2. * scipy.special.dawsn(1j * a)
@@ -107,34 +87,21 @@ def sincgauss_real(double a,
     return ((dawson1 + dawson2)/dawson3).real
 
 
-def sincgauss_real_erf(double a,
-                       np.ndarray[np.float64_t, ndim=1] b):
+def sincgauss_real_erf(a, b):
     """Sincgauss function (erf formulation) of a and b which returns a
     real vector.
     """
-    cdef np.ndarray[np.complex128_t, ndim=1] erf1
-    cdef np.ndarray[np.complex128_t, ndim=1] erf2
-    cdef complex erf3
-
     erf1 = scipy.special.erf(a - 1j * b)
     erf2 = scipy.special.erf(a + 1j * b)
     erf3 = scipy.special.erf(a)
 
     return (np.exp(-b**2.) * (erf1 + erf2) / (2 * erf3)).real
 
-def sincgauss_real_dfdx(double a,
-                        np.ndarray[np.float64_t, ndim=1] b,
-                        erf=False, f_ab=None):
+def sincgauss_real_dfdx(a, b, erf=False, f_ab=None):
     """Partial derivatives wrt. a and b of the sincgauss function.
 
     Returns real derivatives.
     """
-    cdef np.ndarray[np.complex128_t, ndim=1] cos1
-    cdef np.ndarray[np.complex128_t, ndim=1] sin1
-    cdef complex dia
-    cdef np.ndarray[np.complex128_t, ndim=1] dfda
-    cdef np.ndarray[np.complex128_t, ndim=1] dfdb
-
     dia = scipy.special.dawsn(1j * a)
 
     if erf: sgr = sincgauss_real_erf
@@ -155,8 +122,6 @@ def sincgauss_real_dfdx(double a,
 
 def sincgauss1d(a, b, erf=False):
     """sincgauss function"""
-    cdef int i
-
     assert (np.size(a)) == 1
 
     if erf: sgr = sincgauss_real_erf
@@ -165,42 +130,34 @@ def sincgauss1d(a, b, erf=False):
     if not isinstance(a, gvar.GVar) and not isinstance(b[0], gvar.GVar):
         return sgr(a, b)
     
-    cdef np.ndarray[object, ndim=1] ans = np.empty(b.shape[0], b.dtype)
-    cdef np.ndarray[np.float64_t, ndim=1] f = np.copy(sgr(gvar.mean(a), gvar.mean(b)))
+    ans = np.empty(b.shape[0], b.dtype)
+    f = np.copy(sgr(gvar.mean(a), gvar.mean(b)))
 
-    cdef np.ndarray[np.float64_t, ndim=1] dfda
-    cdef np.ndarray[np.float64_t, ndim=1] dfdb
 
         
     dfda, dfdb = sincgauss_real_dfdx(gvar.mean(a), gvar.mean(b), erf=erf, f_ab=f)
 
     if not isinstance(a, gvar.GVar):
         for i in range(b.size):
-            ans.flat[i] = gvar.gvar_function(
+            ans[i] = gvar.gvar_function(
                 b[i], f[i], dfdb[i])
         
     else:
         for i in range(b.size):
-            ans.flat[i] = gvar.gvar_function(
+            ans[i] = gvar.gvar_function(
                 (a, b[i]), f[i], (dfda[i], dfdb[i]))
 
     return ans
-
 
 
 #########################################
 ####### PHASED VERSIONS #################
 #########################################
 
-def sincgausscomplex_real(double a,
-                          np.ndarray[np.float64_t, ndim=1] b):
+def sincgausscomplex_real(a, b):
     """Sincgausscomplex function of a and b which returns two real
     vectors instead of a complex vector.
     """
-    cdef np.ndarray[np.complex128_t, ndim=1] dawson1
-    cdef np.ndarray[np.float64_t, ndim=1] dawson2
-    cdef complex dawson3
-    
     dawson1 = scipy.special.dawsn(1j * a + b) * np.exp(2.* 1j * a * b)
     dawson2 = scipy.special.dawsn(b) * np.exp(a ** 2.)
     dawson3 = scipy.special.dawsn(1j * a)
@@ -208,14 +165,10 @@ def sincgausscomplex_real(double a,
     sgc = (dawson1 - dawson2) / dawson3
     return (sgc.real, sgc.imag)
 
-def sincgausscomplex_real_erf(double a,
-                              np.ndarray[np.float64_t, ndim=1] b):
+def sincgausscomplex_real_erf(a, b):
     """Sincgausscomplex function (erf formulation) of a and b which returns two real
     vectors instead of a complex vector.
     """
-    cdef np.ndarray[np.complex128_t, ndim=1] erf1
-    cdef np.ndarray[np.complex128_t, ndim=1] erf2
-    cdef complex erf3
     warnings.simplefilter("ignore")
     erf1 = scipy.special.erf(a - 1j * b)
     erf2 = scipy.special.erf(1j * b)
@@ -227,18 +180,11 @@ def sincgausscomplex_real_erf(double a,
     return (sgc.real, sgc.imag)
 
 
-def sincgausscomplex_real_dfdx(double a,
-                               np.ndarray[np.float64_t, ndim=1] b):
+def sincgausscomplex_real_dfdx(a, b):
     """Partial derivatives wrt. a and b of the sincgauss function.
 
     Returns real derivatives.
     """
-    cdef np.ndarray[np.complex128_t, ndim=1] cos1
-    cdef np.ndarray[np.complex128_t, ndim=1] sin1
-    cdef complex dia
-    cdef np.ndarray[np.complex128_t, ndim=1] dfda
-    cdef np.ndarray[np.complex128_t, ndim=1] dfdb
-
     dia = scipy.special.dawsn(1j * a)
     diab = scipy.special.dawsn(1j * a + b)
     db = scipy.special.dawsn(b)
@@ -249,18 +195,12 @@ def sincgausscomplex_real_dfdx(double a,
     dfdb = ((1 - 2 * b * diab) * exp2iab - (1 - 2 * b * db) * expa2) / dia
     return dfda.real, dfda.imag, dfdb.real, dfdb.imag
 
-def sincgausscomplex_real_dfdx_erf(double a,
-                                   np.ndarray[np.float64_t, ndim=1] b):
+def sincgausscomplex_real_dfdx_erf(a, b):
     """Partial derivatives (erf formulation) wrt. a and b of the
     sincgauss function.
 
     Returns real derivatives.
     """
-    cdef np.ndarray[np.complex128_t, ndim=1] cos1
-    cdef np.ndarray[np.complex128_t, ndim=1] sin1
-    cdef complex dia
-    cdef np.ndarray[np.complex128_t, ndim=1] dfda
-    cdef np.ndarray[np.complex128_t, ndim=1] dfdb
     warnings.simplefilter("ignore")
     erfa = scipy.special.erf(-a)
     exp2iab = np.exp(2.* 1j * a * b)
@@ -287,7 +227,6 @@ def sincgauss1d_complex(a, b, erf=False):
     This is the real sinc*gauss function when ones wants to fit both the real
     part and the imaginary part of the spectrum."""
 
-    cdef int i
 
     assert (np.size(a)) == 1
 
@@ -302,15 +241,9 @@ def sincgauss1d_complex(a, b, erf=False):
     if not isinstance(a, gvar.GVar) and not isinstance(b[0], gvar.GVar):
         return sgc(a, b)
     
-    cdef np.ndarray[object, ndim=1] ans_re = np.empty(b.shape[0], b.dtype)
-    cdef np.ndarray[object, ndim=1] ans_im = np.empty(b.shape[0], b.dtype)
+    ans_re = np.empty(b.shape[0], b.dtype)
+    ans_im = np.empty(b.shape[0], b.dtype)
     
-    cdef np.ndarray[np.float64_t, ndim=1] f_re
-    cdef np.ndarray[np.float64_t, ndim=1] f_im
-    cdef np.ndarray[np.float64_t, ndim=1] dfda_re
-    cdef np.ndarray[np.float64_t, ndim=1] dfdb_re
-    cdef np.ndarray[np.float64_t, ndim=1] dfda_im
-    cdef np.ndarray[np.float64_t, ndim=1] dfdb_im
 
 
     f_re, f_im = np.copy(sgc(gvar.mean(a), gvar.mean(b)))
@@ -320,23 +253,23 @@ def sincgauss1d_complex(a, b, erf=False):
     # real part
     if not isinstance(a, gvar.GVar):
         for i in range(b.size):
-            ans_re.flat[i] = gvar.gvar_function(
+            ans_re[i] = gvar.gvar_function(
                 b[i], f_re[i], dfdb_re[i])
         
     else:
         for i in range(b.size):
-            ans_re.flat[i] = gvar.gvar_function(
+            ans_re[i] = gvar.gvar_function(
                 (a, b[i]), f_re[i], (dfda_re[i], dfdb_re[i]))
 
     # imag part
     if not isinstance(a, gvar.GVar):
         for i in range(b.size):
-            ans_im.flat[i] = gvar.gvar_function(
+            ans_im[i] = gvar.gvar_function(
                 b[i], f_im[i], dfdb_im[i])
         
     else:
         for i in range(b.size):
-            ans_im.flat[i] = gvar.gvar_function(
+            ans_im[i] = gvar.gvar_function(
                 (a, b[i]), f_im[i], (dfda_im[i], dfdb_im[i]))
 
 

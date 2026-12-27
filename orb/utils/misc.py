@@ -28,7 +28,6 @@ import math
 import warnings
 import sys
 
-import orb.cutils                       
 import pyregion
 import astropy.io.fits as pyfits
 import astropy.wcs as pywcs

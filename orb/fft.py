@@ -27,13 +27,14 @@ import time
 import scipy
 import gvar
 
+import orb.utils.image
+import orb.utils.spectrum
 import orb.utils.validate
 import orb.utils.fft
 import orb.utils.vector
 import orb.utils.err
 import orb.utils.stats
 import orb.core
-import orb.cutils
 import orb.fit
 import orb.photometry
 
@@ -231,10 +232,8 @@ class Interferogram(orb.core.Vector1d):
         zp_interf[:self.dimx] = np.copy(self.data)
 
         # dft
-        #interf_fft = np.fft.fft(zp_interf)
         interf_fft = scipy.fft.fft(zp_interf)
         
-        #interf_fft = interf_fft[:interf_fft.shape[0]/2+1]
         interf_fft = interf_fft[:self.dimx]
                                     
         # create axis
@@ -695,38 +694,6 @@ class Spectrum(orb.core.Cm1Vector1d):
             wavenumber=self.params['wavenumber'])
 
     
-    def inverse_transform(self):
-        """Return the inverse transform of the spectrum. This should be the
-        exact inverse transform of Interferogram.transform()
-        """
-        spec = self.copy()
-        spec.data[np.isnan(spec.data)] = 0.
-        if np.any(np.iscomplex(spec.data)):
-            iscomplex = True
-            raise NotImplementedError()
-        else:
-            iscomplex = False
-
-        # spectrum is flipped if order is even
-        if self.has_params():
-            if int(self.params.order)&1:
-                spec.reverse()
-
-        spec.data = spec.data.astype(np.complex128)
-        
-        a = np.concatenate((spec.data, np.zeros(spec.dimx)))
-        a_ifft = scipy.fft.ifft(a)
-        a_interf = np.concatenate(
-            (a_ifft[-self.params.zpd_index:], 
-             a_ifft[:self.params.step_nb - self.params.zpd_index]))
-
-        # compensate energy lost in the imaginary part !
-        a_interf = a_interf.real.astype(float) * 2.
-        
-        interf = Interferogram(a_interf, params=self.params)
-        return interf 
-                
-        
     def zpd_shift(self, shift):
         """correct spectrum phase from shifted zpd"""
         self.correct_phase(
@@ -1070,8 +1037,6 @@ class Spectrum(orb.core.Cm1Vector1d):
 
             fluxes = self.estimate_flux(lines, vel, max_comps=max_comps, return_amp=True)
             fluxes = np.concatenate(fluxes)
-            #params['amp_def'] = 'fixed'
-            #params['amp_guess'] = fluxes
             params['pos_def'] = 'fixed'
             params.pop('pos_cov')
             lines_cm1 = list()
@@ -1623,7 +1588,7 @@ class PhaseMaps(orb.core.Tools):
         """
         with orb.utils.io.open_hdf5(phase_maps_path, 'r') as f:
             if 'instrument' not in f.attrs:
-                raise StandardError('instrument not in cube attributes')
+                raise Exception('instrument not in cube attributes')
             
             instrument = f.attrs['instrument']
             if not isinstance(instrument, str):
@@ -1704,14 +1669,14 @@ class PhaseMaps(orb.core.Tools):
         self.unbinned_maps_err = list()
         
         for iorder in range(len(self.phase_maps)):
-            self.unbinned_maps.append(orb.cutils.unbin_image(
+            self.unbinned_maps.append(orb.utils.image.unbin_image(
                 gvar.mean(self.phase_maps[iorder]),
                 self.dimx_unbinned, self.dimy_unbinned))
-            self.unbinned_maps_err.append(orb.cutils.unbin_image(
+            self.unbinned_maps_err.append(orb.utils.image.unbin_image(
                 gvar.sdev(self.phase_maps[iorder]),
                 self.dimx_unbinned, self.dimy_unbinned))
 
-        self.unbinned_calibration_coeff_map = orb.cutils.unbin_image(
+        self.unbinned_calibration_coeff_map = orb.utils.image.unbin_image(
             self.calibration_coeff_map,
             self.dimx_unbinned, self.dimy_unbinned)
         
@@ -1912,7 +1877,7 @@ class PhaseMaps(orb.core.Tools):
         phase_map_path = self._get_phase_map_path(0, phase_map_type='unwraped')
 
         orb.utils.io.write_fits(phase_map_path,
-                            orb.cutils.unbin_image(
+                            orb.utils.image.unbin_image(
                                 np.copy(self.phase_map_order_0_unwraped),
                                 self.dimx_unbinned,
                                 self.dimy_unbinned), 

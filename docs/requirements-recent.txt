@@ -8,7 +8,7 @@
 numpy==2.5.5
 scipy==1.18.1
 astropy==8.0.3
-cython==3.3.2
+numba==0.68.1
 pandas==3.1.2
 h5py==3.16.0
 tables==3.11.1

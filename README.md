@@ -61,7 +61,7 @@ cd orb-stable
 git clone https://github.com/thomasorb/orb.git
 conda activate orb3 # you don't need to do it if you are already in the orb3 environment
 cd orb
-python setup.py build_ext --inplace
+pip install numba # only if the environment was created before ORB used numba
 python setup.py install # not for developer
 ```
 **(developer only)**
@@ -85,6 +85,10 @@ jupyter lab
 You should now have your web browser opened and showing the jupyter lab interface !
 
 
+### Compiled functions
+
+The functions which must be fast are compiled by [Numba](https://numba.pydata.org/) the first time they are called, which may take a few tens of seconds. The result is kept on disk, so that the next sessions start directly. There is nothing to build when ORB is installed or updated: the former Cython modules (`cutils`, `cgvar`) do not exist anymore. If ORB is used directly from its folder, the old compiled files can be removed (`rm orb/*.so orb/*.c`).
+
 ## Troubleshooting
 
 ### Create an environment manually
@@ -92,7 +96,7 @@ You should now have your web browser opened and showing the jupyter lab interfac
 If the environment cannot be built from the [orb3.yml](docs/orb3.yml) file, you can create an environment and install the needed modules manually.
 
 ```bash
-conda create -n orb3  -c conda-forge -c astropy -c anaconda python=3.10.9 numpy=1.24.2 scipy=1.10.1 matplotlib astropy=5.2.1 cython=3.0.0 h5py dill pandas=1.5.3 pytables=3.7.0 jupyterlab photutils=1.5.0 astroquery reproject gitpython pyregion=2.1.1
+conda create -n orb3  -c conda-forge -c astropy -c anaconda python=3.10.9 numpy=1.24.2 scipy=1.10.1 matplotlib astropy=5.2.1 numba h5py dill pandas=1.5.3 pytables=3.7.0 jupyterlab photutils=1.5.0 astroquery reproject gitpython pyregion=2.1.1
 
 conda activate orb3
 
@@ -103,7 +107,7 @@ pip install fpdf --no-deps
 
 ### Use recent versions of the libraries
 
-ORB, ORBS and ORCS also run with recent versions of the libraries (Python 3.13, numpy 2.5, scipy 1.18, astropy 8.0, pandas 3.1, cython 3.3, gvar 13.1, lsqfit 13.3). The exact versions with which the test suites pass are listed in [docs/requirements-recent.txt](docs/requirements-recent.txt):
+ORB, ORBS and ORCS also run with recent versions of the libraries (Python 3.13, numpy 2.5, scipy 1.18, astropy 8.0, pandas 3.1, numba 0.68, gvar 13.1, lsqfit 13.3). The exact versions with which the test suites pass are listed in [docs/requirements-recent.txt](docs/requirements-recent.txt):
 
 ```bash
 conda create -n orb-recent python=3.13
@@ -111,7 +115,7 @@ conda activate orb-recent
 pip install -r docs/requirements-recent.txt
 ```
 
-then install ORB as described above (`python setup.py build_ext --inplace` to build the Cython extensions in place).
+then install ORB as described above.
 
 ### Building GVAR
 If you encounter a problem building gvar you may want to install build-essential (for Ubuntu users)

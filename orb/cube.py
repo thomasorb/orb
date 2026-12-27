@@ -32,13 +32,14 @@ import datetime
 
 import orb.core
 import orb.old
+import orb.utils.image
+import orb.utils.spectrum
 import orb.utils.io
 import orb.utils.misc
 import orb.utils.astrometry
 import orb.utils.err
 import orb.fft
 import orb.image
-import orb.cutils
 import orb.version
 import astropy.io.fits
 
@@ -1206,7 +1207,6 @@ class HDFCube(orb.core.WCSData):
                          'import orb.image',
                          "import numpy as np",
                          "import math",
-                         "import orb.cutils",
                          "import warnings",
                          "from orb.utils.astrometry import *")))
                     for ijob in range(ncpus)]
@@ -1688,11 +1688,11 @@ class Cube(HDFCube):
 
     def get_uncalibrated_filter_bandpass(self):
         """Return filter bandpass as two 2d matrices (min, max) in pixels"""
-        filterfile = FilterFile(self.get_param('filter_name'))
+        filterfile = orb.core.FilterFile(self.get_param('filter_name'))
         filter_min_cm1, filter_max_cm1 = orb.utils.spectrum.nm2cm1(
             filterfile.get_filter_bandpass())[::-1]
         
-        cm1_axis_step_map = orb.cutils.get_cm1_axis_step(
+        cm1_axis_step_map = orb.utils.spectrum.get_cm1_axis_step(
             self.dimz, self.params.step) * self.get_calibration_coeff_map()
 
         cm1_axis_min_map = (self.params.order / (2 * self.params.step)
