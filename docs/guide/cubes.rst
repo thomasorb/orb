@@ -127,9 +127,6 @@ It can also be converted to FITS, with the command ``orb-convert cube.hdf5`` or 
 Only the real part is exported, multiplied by ``flambda`` if the cube contains it. The
 file may be very large.
 
-.. warning:: The conversion to FITS currently fails with numpy 2 or later. It works with
-   numpy 1.24.
-
 Create a cube
 -------------
 

@@ -838,10 +838,6 @@ class HDFCube(orb.core.WCSData):
         writeto() method instead)
 
         :param path: Path to the FITS file
-
-        .. warning:: With numpy >= 2 this method currently raises a TypeError
-          because the frames multiplied by the flux calibration are in float64
-          while the file is in float32.
         """
         flambda = np.ones(self.dimz, dtype=float)
         if self.get_level() >= 3:

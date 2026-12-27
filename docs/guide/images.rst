@@ -37,9 +37,18 @@ On a real image, the stars are first detected. The number of stars returned is
    stars, fwhm_pix = im.detect_stars(min_star_number=60)
    photometry = im.aperture_photometry(stars)
 
-.. warning:: :py:meth:`~orb.image.Image.detect_stars` and
-   :py:meth:`~orb.image.Image.aperture_photometry` do not work with photutils 3.2. Use an
-   older version (they work with photutils 1.5).
+Align two images
+----------------
+
+:py:meth:`~orb.image.Image.compute_alignment_parameters` finds the transformation between
+two images of the same field, such as the images of the two cameras.
+:py:meth:`~orb.image.Image.transform` then aligns the first image with the second one:
+
+.. code-block:: python
+   :class: needs-data
+
+   params = im1.compute_alignment_parameters(im2)
+   aligned = im1.transform(params)
 
 Astrometric registration
 ------------------------

@@ -772,7 +772,9 @@ class Image(Frame2D):
 
         :param photutils: (Optional) If True, the stars are fitted with
           :py:func:`orb.utils.astrometry.photutils_fit_stars` when the distortion
-          and the precision are computed (default False).
+          and the precision are computed (default False). It currently fails
+          when the precision is computed: compute_precision must be set to
+          False.
 
         :return: The WCS, or (WCS, dxmap, dymap) if return_error_maps or
           return_error_spl is True, or the fit parameters of the stars if
@@ -1506,7 +1508,8 @@ class Image(Frame2D):
 
         :param params: A dictionary containing the keys 'coeffs'=[dx,
           dy, dr, da, db], 'rc', 'zoom_factor'. This is exactly the
-          dictionary returned by self.compute_alignment_coeffs(). may
+          dictionary returned by self.compute_alignment_parameters(image2), with
+          image2 the image it is aligned to. may
           optionally contain 'sip1' and 'sip2' where sip1 is the sip
           of the image to transform and sip2 is the sip of the image
           it is aligned to.
